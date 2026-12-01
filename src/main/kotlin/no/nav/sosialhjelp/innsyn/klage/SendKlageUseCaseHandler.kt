@@ -22,6 +22,15 @@ class SendKlageUseCaseHandler(
     ) {
         val (metadata, klage) = klageDraftService.getDraft(klageId) ?: error("Klage med klageId=$klageId finnes ikke")
 
+        klageService
+            .hentKlageForVedtak(digisosId, metadata.vedtakFilreferanseId)
+            ?.also {
+                klageDraftService.deleteDraft(klageId)
+                throw KlageIkkeTilgjengeligException(
+                    "Det finnes allerede en innsend klage for vedtak ${metadata.vedtakFilreferanseId} med klageId ${it.klageId}",
+                )
+            }
+
         val vedleggJson = createVedleggJson(klageId)
         if (klage.begrunnelse.isNullOrBlank() && vedleggJson.hasNoFiles()) {
             throw KlageValidationException("Klage mangler både tekst og vedlegg", KlageValidationException.Reason.MANGLER_TEKST_OG_VEDLEGG)

@@ -29,7 +29,21 @@ class KlageDraftUseCaseHandler(
             .getOrThrow()
     }
 
+    private suspend fun validerVedtakHarIkkeKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ) {
+        val eksisterendeKlage = klageService.getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }
+        if (eksisterendeKlage != null) {
+            throw KlageIkkeTilgjengeligException(
+                "Det finnes allerede en klage for vedtak $vedtakId med klageId ${eksisterendeKlage.klageId}",
+            )
+        }
+    }
+
     suspend fun getDraft(klageId: UUID): Pair<KlageMetadata, Klage>? = klageService.getDraft(klageId)
+
+    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> = klageService.getOpenDrafts(digisosId)
 
     suspend fun updateDraft(
         klageId: UUID,

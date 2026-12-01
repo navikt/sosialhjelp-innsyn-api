@@ -56,6 +56,17 @@ class KlageController(
             ?: throw NotFoundException("Fant ikke klage med id $klageId")
     }
 
+    @GetMapping("/{fiksDigisosId}/klage/utkast")
+    suspend fun getDrafts(
+        @PathVariable fiksDigisosId: UUID,
+    ): List<KlageUtkastRef> {
+        tilgangskontroll.sjekkTilgang()
+
+        return klageDraftUseCaseHandler.getOpenDrafts(fiksDigisosId).map {
+            KlageUtkastRef(klageId = it.klageId, vedtakId = it.vedtakFilreferanseId, opprettet = it.opprettet)
+        }
+    }
+
     @PostMapping("/{fiksDigisosId}/klage/{klageId}/begrunnelse/oppdater")
     suspend fun updateBegrunnelse(
         @PathVariable fiksDigisosId: UUID,
@@ -187,6 +198,12 @@ data class KlageUtkastDto(
     val begrunnelse: String?,
     val opprettet: LocalDateTime,
     val opplastedeVedlegg: List<VedleggResponse> = emptyList(),
+)
+
+data class KlageUtkastRef(
+    val klageId: UUID,
+    val vedtakId: UUID,
+    val opprettet: LocalDateTime,
 )
 
 data class DocumentsForKlage(

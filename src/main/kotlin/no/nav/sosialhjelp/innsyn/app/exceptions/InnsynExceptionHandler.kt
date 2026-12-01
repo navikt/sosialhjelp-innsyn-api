@@ -4,6 +4,7 @@ import no.nav.sosialhjelp.api.fiks.exceptions.FiksClientException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksNotFoundException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksServerException
+import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.KlageIkkeTilgjengeligException
 import no.nav.sosialhjelp.innsyn.klage.KlageMottakerManglerException
 import no.nav.sosialhjelp.innsyn.klage.KlageValidationException
@@ -142,6 +143,15 @@ class InnsynExceptionHandler : ResponseEntityExceptionHandler() {
         log.error("Ugyldig Vedtak: ${e.message}", e)
         return ResponseEntity(
             FrontendErrorMessage(FrontendErrorType.NOT_FOUND_ERROR, e.message),
+            HttpStatus.BAD_REQUEST,
+        )
+    }
+
+    @ExceptionHandler(KlageFinnesAlleredeException::class)
+    fun handleKlageFinnesAllerede(e: KlageFinnesAlleredeException): ResponseEntity<FrontendErrorMessage> {
+        log.warn(e.message)
+        return ResponseEntity(
+            FrontendErrorMessage(FrontendErrorType.KLAGE_IKKE_TILGJENGELIG, "Det finnes allerede en klage for vedtaket"),
             HttpStatus.BAD_REQUEST,
         )
     }

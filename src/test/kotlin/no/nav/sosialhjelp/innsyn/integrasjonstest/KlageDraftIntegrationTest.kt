@@ -68,6 +68,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
 
     private val digisosId = UUID.randomUUID()
     private val vedtakId = UUID.randomUUID()
+    private val annetVedtakId = UUID.randomUUID()
 
     @BeforeEach
     fun setUpDraft() {
@@ -84,16 +85,17 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                             SaksStatus.FERDIGBEHANDLET,
                             tittel = "Testsak",
                             vedtak =
-                                mutableListOf(
-                                    Vedtak(
-                                        vedtakId.toString(),
-                                        "vedtaksreferanse",
-                                        null,
-                                        UtfallVedtak.DELVIS_INNVILGET,
-                                        vedtaksFilUrl = "",
-                                        dato = LocalDate.now(ZoneId.of("Europe/Oslo")),
-                                    ),
-                                ),
+                                listOf(vedtakId, annetVedtakId)
+                                    .map {
+                                        Vedtak(
+                                            it.toString(),
+                                            "vedtaksreferanse",
+                                            null,
+                                            UtfallVedtak.DELVIS_INNVILGET,
+                                            vedtaksFilUrl = "",
+                                            dato = LocalDate.now(ZoneId.of("Europe/Oslo")),
+                                        )
+                                    }.toMutableList(),
                             utbetalinger = mutableListOf(),
                         ),
                     ),
@@ -101,6 +103,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommuneInfo()
         coEvery { pdlClient.getPerson(any()) } returns createPdlPerson()
         coEvery { uploadClient.getVedleggJson(any(), any()) } returns JsonVedleggSpesifikasjon()
+        coEvery { fiksKlageClient.hentKlager(digisosId) } returns emptyList()
         coEvery { fiksKlageClient.sendKlage(any(), any(), any(), any()) } just runs
     }
 
@@ -116,7 +119,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     @Test
     fun `oppretter henter oppdaterer og sletter utkast via HTTP uten aa endre annet utkast`() {
         val opprettet = createDraft()
-        val annetUtkast = createDraft()
+        val annetUtkast = createDraft(annetVedtakId)
         val metadata = metadataRows().single { it.klageId == opprettet.klageId }
         val annenMetadata = metadataRows().single { it.klageId == annetUtkast.klageId }
         assertThat(metadataRows()).hasSize(2)
@@ -145,7 +148,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     @Test
     fun `innsending via HTTP markerer klagen sendt og sletter bare dens begrunnelse`() {
         val opprettet = createDraft()
-        val annetUtkast = createDraft()
+        val annetUtkast = createDraft(annetVedtakId)
         val metadata = metadataRows().single { it.klageId == opprettet.klageId }
         val annenMetadata = metadataRows().single { it.klageId == annetUtkast.klageId }
         updateDraft(opprettet.klageId, "Uenig i vedtaket")
@@ -233,6 +236,66 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
+    fun `opprettelse med eksisterende utkast for vedtak gir 400 og beholder utkastet uendret`() {
+        val opprettet = createDraft()
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        val metadata = metadataRows().single()
+
+        post("/$vedtakId/opprett")
+            .expectStatus()
+            .isBadRequest
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klage_ikke_tilgjengelig")
+
+        assertThat(metadataRows()).containsExactly(metadata)
+        assertThat(klageRowsForSak()).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        assertThat(getDraft(opprettet.klageId).begrunnelse).isEqualTo("Lagret begrunnelse")
+        coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `opprettelse med innsendt klage for vedtak hos Fiks gir 400 uten aa lagre utkast`() {
+        coEvery { fiksKlageClient.hentKlager(digisosId) } returns
+            listOf(createFiksKlageDto(UUID.randomUUID(), vedtakId, digisosId))
+
+        post("/$vedtakId/opprett")
+            .expectStatus()
+            .isBadRequest
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klage_ikke_tilgjengelig")
+
+        assertThat(metadataRows()).isEmpty()
+        assertThat(klageRowsForSak()).isEmpty()
+        coVerify(exactly = 1) { fiksKlageClient.hentKlager(digisosId) }
+        coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `innsending med innsendt klage for vedtak hos Fiks gir 403 og sletter bare aktuelt utkast`() {
+        val opprettet = createDraft()
+        val annetUtkast = createDraft(annetVedtakId)
+        val annenMetadata = metadataRows().single { it.klageId == annetUtkast.klageId }
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        coEvery { fiksKlageClient.hentKlager(digisosId) } returns
+            listOf(createFiksKlageDto(UUID.randomUUID(), vedtakId, digisosId))
+
+        post("/${opprettet.klageId}/send")
+            .expectStatus()
+            .isForbidden
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klage_ikke_tilgjengelig")
+
+        assertThat(metadataRows()).containsExactly(annenMetadata)
+        assertThat(klageRows(opprettet.klageId)).isEmpty()
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
+        coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `deaktivert klagetoggle gir 403 ved opprettelse og ingen databaserader`() {
         (unleash as FakeUnleash).enableAllExcept(KlageTilgangService.KLAGE_TOGGLE)
 
@@ -268,7 +331,26 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(klageRows(klageId)).isEmpty()
     }
 
-    private fun createDraft(): OpprettetKlageDto {
+    @Test
+    fun `lister kun apne utkast for soknaden`() {
+        val apent = createDraft()
+        val sendt = createDraft(annetVedtakId)
+        updateDraft(sendt.klageId, "Uenig i vedtaket")
+        post("/${sendt.klageId}/send").expectStatus().isOk
+
+        doGet("$BASE_PATH/utkast", listOf(digisosId))
+            .expectStatus()
+            .isOk
+            .expectBody()
+            .jsonPath("$.length()")
+            .isEqualTo(1)
+            .jsonPath("$[0].klageId")
+            .isEqualTo(apent.klageId.toString())
+            .jsonPath("$[0].vedtakId")
+            .isEqualTo(vedtakId.toString())
+    }
+
+    private fun createDraft(vedtakId: UUID = this.vedtakId): OpprettetKlageDto {
         val forOpprettelse = TimestampUtil.nowWithMillis()
         val opprettet =
             requireNotNull(

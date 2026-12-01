@@ -49,12 +49,12 @@ Vi bruker Valkey som cache. Se [https://doc.nais.io/persistence/valkey/](https:/
 `Application` og profile=`mock-alt,log-console`
 
 Profilen krever en Postgres-database. Flyway kjører migreringene ved oppstart, og appen bruker databasen til klager.
-Som standard kobler appen til `jdbc:postgresql://localhost:5432/sosialhjelp-innsyn-api` med brukeren `postgres` og
+Som standard kobler appen til `jdbc:postgresql://localhost:54323/sosialhjelp-innsyn-api` med brukeren `postgres` og
 passordet `postgres`. Bruk miljøvariablene `PGJDBCURL` (Flyway) og `READWRITE_PGJDBCURL` (appen) for å peke mot en
 annen database. Slik starter du en lokal database:
 
 ```bash
-docker run -d --name innsyn-postgres -p 5432:5432 \
+docker run -d --name innsyn-postgres -p 127.0.0.1:54323:5432 \
   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=sosialhjelp-innsyn-api postgres:18
 ```
 

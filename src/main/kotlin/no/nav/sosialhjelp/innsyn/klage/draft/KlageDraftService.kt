@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
+import no.nav.sosialhjelp.innsyn.klage.KlageService
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import org.springframework.stereotype.Service
@@ -14,6 +16,7 @@ import java.util.UUID
 class KlageDraftService(
     private val fiksService: FiksService,
     private val eventService: EventService,
+    private val klageService: KlageService,
     private val klageRepository: KlageRepository,
     private val transactionTemplate: TransactionTemplate,
 ) {
@@ -27,10 +30,25 @@ class KlageDraftService(
             throw VedtakNotValidException("Fant ikke vedtak med vedtaksreferanse $vedtakId")
         }
 
+        validerVedtakHarIngenKlage(digisosId, vedtakId)
+
         return runInTransaction {
             val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId)
             klageRepository.createKlage(klageId)
             klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
+        }
+    }
+
+    private suspend fun validerVedtakHarIngenKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ) {
+        getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }?.let {
+            throw KlageFinnesAlleredeException("Det finnes allerede en klage for vedtak $vedtakId med klageId ${it.klageId}")
+        }
+
+        klageService.hentKlageForVedtak(digisosId, vedtakId)?.let {
+            throw KlageFinnesAlleredeException("Det finnes allerede en innsend klage for vedtak $vedtakId med klageId ${it.klageId}")
         }
     }
 
@@ -44,6 +62,13 @@ class KlageDraftService(
             } else {
                 null
             }
+        }
+
+    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> =
+        runQuery {
+            klageRepository
+                .hentMetadataForDigisosId(digisosId)
+                .filter { it.status == KlageStatus.OPPRETTET || it.status == KlageStatus.INNSENDING_FEILET }
         }
 
     suspend fun updateDraft(

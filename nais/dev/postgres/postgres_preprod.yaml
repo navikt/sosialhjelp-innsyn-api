@@ -1,0 +1,5 @@
+version: v1
+type: Postgres
+name: sosialhjelp-innsyn-api-db-preprod
+spec:
+  majorVersion: "18"

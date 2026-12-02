@@ -1,23 +1,17 @@
-name: 'Deploy Postgres to Mock'
+name: 'Deploy Postgres to Prod-gcp'
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'nais/dev/postgres_mock.yaml'
-      - '.github/workflows/deploy_postgres_mock.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# beskytter kjørende apply hvis det skulle komme flere endringer samtidig
 concurrency:
-  group: deploy-postgres-mock
+  group: deploy-postgres-prod-gcp
   cancel-in-progress: false
 
 jobs:
   apply-postgres:
-    name: 'Apply Postgres to dev-gcp'
+    name: 'Apply Postgres to prod (prod-gcp)'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -29,4 +23,4 @@ jobs:
         with:
           team: teamdigisos
       - name: Apply Postgres
-        run: nais apply nais/dev/postgres_mock.yaml --environment dev-gcp --wait
+        run: nais apply nais/prod/postgres/postgres_dev.yaml --environment prod-gcp --wait

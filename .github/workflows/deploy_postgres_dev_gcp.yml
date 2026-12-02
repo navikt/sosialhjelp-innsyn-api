@@ -1,0 +1,40 @@
+name: 'Deploy Postgres'
+run-name: 'Deploy Postgres to ${{ inputs.environment }}'
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Postgres environment'
+        required: true
+        type: choice
+        default: mock
+        options:
+          - dev
+          - mock
+          - preprod
+
+permissions:
+  contents: read
+
+# beskytter kjørende apply hvis det skulle komme flere endringer samtidig
+concurrency:
+  group: deploy-postgres-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  apply-postgres:
+    name: 'Apply Postgres to ${{ inputs.environment }} (dev-gcp)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: nais/setup@cc4e4226c3c8e819ded324ecd8608fd905347428 # v1.0.4
+        with:
+          team: teamdigisos
+      - name: Apply Postgres
+        env:
+          POSTGRES_ENVIRONMENT: ${{ inputs.environment }}
+        run: nais apply "nais/dev/postgres/postgres_${POSTGRES_ENVIRONMENT}.yaml" --environment dev-gcp --wait

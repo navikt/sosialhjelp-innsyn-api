@@ -6,26 +6,35 @@ import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
+import org.springframework.core.env.Environment
 
-/**
- * Sletter alle databaseobjekter og migrerer på nytt ved hver oppstart med mock-alt (mock-miljøet og lokalt),
- * der databasen ikke har data som må tas vare på.
- */
 @Configuration
-@Profile("mock-alt")
-class FlywayCleanConfig {
+@Profile("!prodgcp & (mock-alt | dev | preprod)")
+class FlywayCleanConfig(
+    environment: Environment,
+) {
+    private val cleanOnStartup =
+        if (environment.matchesProfiles("preprod")) {
+            CLEAN_PREPROD
+        } else {
+            true
+        }
+
     @Bean
-    fun flywayCleanEnabler() = FlywayConfigurationCustomizer { it.cleanDisabled(false) }
+    fun flywayCleanEnabler() = FlywayConfigurationCustomizer { it.cleanDisabled(!cleanOnStartup) }
 
     @Bean
     fun cleanMigrateStrategy() =
         FlywayMigrationStrategy { flyway ->
-            log.warn("Profil mock-alt: sletter databasen før migrering")
-            flyway.clean()
+            if (cleanOnStartup) {
+                log.warn("Sletter databaseobjekter før Flyway-migrering")
+                flyway.clean()
+            }
             flyway.migrate()
         }
 
     companion object {
+        private const val CLEAN_PREPROD = false
         private val log by logger()
     }
 }

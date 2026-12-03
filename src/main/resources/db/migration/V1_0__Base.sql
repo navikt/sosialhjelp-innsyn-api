@@ -8,6 +8,12 @@ CREATE TABLE klage_metadata
     status varchar(50) not null
 );
 
+CREATE INDEX idx_klage_metadata_digisos_id_opprettet
+    ON klage_metadata (digisos_id, opprettet);
+
+CREATE INDEX idx_klage_metadata_vedtak_filreferanse_id_opprettet
+    ON klage_metadata (vedtak_filreferanse_id, opprettet);
+
 
 CREATE TABLE klage
 (

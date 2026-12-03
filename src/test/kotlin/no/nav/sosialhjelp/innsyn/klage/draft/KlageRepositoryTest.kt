@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
 import java.util.UUID
 
@@ -172,6 +173,52 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     }
 
     @Test
+    @Transactional
+    fun `oppslag per sak og vedtak bruker indekser uten separat sortering`() {
+        jdbcClient
+            .sql(
+                """
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, opprettet, status)
+                SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), localtimestamp, 'OPPRETTET'
+                FROM generate_series(1, 10000)
+                """.trimIndent(),
+            ).update()
+        val metadata = nyMetadata()
+        lagreMetadata(metadata)
+        jdbcClient.sql("ANALYZE klage_metadata").update()
+
+        val sakPlan =
+            jdbcClient
+                .sql(
+                    """
+                    EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+                    SELECT * FROM klage_metadata WHERE digisos_id = :digisosId ORDER BY opprettet
+                    """.trimIndent(),
+                ).param("digisosId", metadata.digisosId)
+                .query(String::class.java)
+                .list()
+                .joinToString("\n")
+        val vedtakPlan =
+            jdbcClient
+                .sql(
+                    """
+                    EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+                    SELECT * FROM klage_metadata WHERE vedtak_filreferanse_id = :vedtakId ORDER BY opprettet
+                    """.trimIndent(),
+                ).param("vedtakId", metadata.vedtakFilreferanseId)
+                .query(String::class.java)
+                .list()
+                .joinToString("\n")
+
+        assertThat(sakPlan)
+            .contains("Index Scan using idx_klage_metadata_digisos_id_opprettet")
+            .doesNotContain("Sort ")
+        assertThat(vedtakPlan)
+            .contains("Index Scan using idx_klage_metadata_vedtak_filreferanse_id_opprettet")
+            .doesNotContain("Sort ")
+    }
+
+    @Test
     fun `sletting av metadata sletter klagen uten aa slette andre klager`() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
@@ -190,12 +237,29 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     }
 
     @Test
+    fun `sletting av klage beholder metadata og andre klager`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID())
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID())
+        lagreBegrunnelse(klageId)
+        lagreBegrunnelse(annenKlageId)
+        val metadata = klageRepository.getMetadata(klageId)
+
+        assertThat(klageRepository.deleteKlage(klageId)).isTrue()
+
+        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+        assertThat(klageRepository.deleteKlage(klageId)).isFalse()
+    }
+
+    @Test
     fun `henter null for ukjent klage`() {
         assertThat(klageRepository.getMetadata(UUID.randomUUID())).isNull()
         assertThat(klageRepository.getKlage(UUID.randomUUID())).isNull()
         assertThat(klageRepository.hentMetadataForDigisosId(UUID.randomUUID())).isEmpty()
         assertThat(klageRepository.hentMetadataForVedtakId(UUID.randomUUID())).isEmpty()
         assertThat(klageRepository.delete(UUID.randomUUID())).isFalse()
+        assertThat(klageRepository.deleteKlage(UUID.randomUUID())).isFalse()
     }
 
     private fun lagreBegrunnelse(klageId: UUID) {

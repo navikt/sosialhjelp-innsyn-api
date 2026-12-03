@@ -156,7 +156,7 @@ class KlageRepository(
 
     fun deleteKlage(klageId: UUID): Boolean =
         jdbcClient
-            .sql("DELETE FROM klage WHERE klage_id = :klageId")
+            .sql("DELETE FROM klage WHERE id = :klageId")
             .param("klageId", klageId)
             .update() > 0
 }

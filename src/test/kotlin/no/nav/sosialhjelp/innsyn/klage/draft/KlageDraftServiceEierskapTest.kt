@@ -1,0 +1,181 @@
+package no.nav.sosialhjelp.innsyn.klage.draft
+
+import io.mockk.clearAllMocks
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import kotlinx.coroutines.test.runTest
+import no.nav.sosialhjelp.innsyn.app.exceptions.NotFoundException
+import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
+import no.nav.sosialhjelp.innsyn.app.token.TokenUtils
+import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
+import no.nav.sosialhjelp.innsyn.event.EventService
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDateTime
+import java.util.UUID
+
+internal class KlageDraftServiceEierskapTest {
+    private val klageRepository = mockk<KlageRepository>(relaxed = true)
+    private val fiksService = mockk<FiksService>(relaxed = true)
+    private val service =
+        KlageDraftServiceImpl(fiksService, mockk<EventService>(), klageRepository, mockk<TransactionTemplate>())
+
+    private val digisosId = UUID.randomUUID()
+    private val klageId = UUID.randomUUID()
+    private val metadata =
+        KlageMetadata(klageId, digisosId, UUID.randomUUID(), PERSON_ID, LocalDateTime.of(2026, 1, 2, 3, 4, 5), null, KlageStatus.OPPRETTET)
+
+    @BeforeEach
+    fun setUp() {
+        clearAllMocks()
+        mockkObject(TokenUtils)
+        coEvery { TokenUtils.getUserIdFromToken() } returns PERSON_ID
+        every { klageRepository.getMetadata(klageId) } returns metadata
+        every { klageRepository.getKlage(klageId) } returns Klage(klageId, "Begrunnelse")
+        every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(metadata)
+    }
+
+    @AfterEach
+    fun tearDown() = unmockkObject(TokenUtils)
+
+    @Test
+    fun `sak som tilhorer annen bruker gir feil uten tilgang til utkast`() =
+        runTest {
+            coEvery { fiksService.getSoknad(digisosId.toString()) } throws TilgangskontrollException("Annen brukers sak")
+
+            assertThrows<TilgangskontrollException> { service.getDraft(klageId, digisosId) }
+            assertThrows<TilgangskontrollException> { service.updateDraft(klageId, digisosId, "Tekst") }
+            assertThrows<TilgangskontrollException> { service.deleteDraft(klageId, digisosId) }
+            assertThrows<TilgangskontrollException> { service.getOpenDrafts(digisosId) }
+
+            verify(exactly = 0) { klageRepository.getMetadata(any()) }
+            verify(exactly = 0) { klageRepository.hentMetadataForDigisosId(any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+            verify(exactly = 0) { klageRepository.delete(any()) }
+        }
+
+    @Test
+    fun `eier far hente utkast`() =
+        runTest {
+            service.getDraft(klageId, digisosId)
+
+            verify(exactly = 1) { klageRepository.getKlage(klageId) }
+        }
+
+    @Test
+    fun `annen bruker far ikke hente utkast`() =
+        runTest {
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+
+            assertThrows<TilgangskontrollException> { service.getDraft(klageId, digisosId) }
+
+            verify(exactly = 0) { klageRepository.getKlage(any()) }
+        }
+
+    @Test
+    fun `utkast kan ikke hentes med digisosId som ikke tilhorer klagen`() =
+        runTest {
+            assertThrows<NotFoundException> { service.getDraft(klageId, UUID.randomUUID()) }
+
+            verify(exactly = 0) { klageRepository.getKlage(any()) }
+        }
+
+    @Test
+    fun `annen bruker far ikke oppdatere utkast`() =
+        runTest {
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+
+            assertThrows<TilgangskontrollException> { service.updateDraft(klageId, digisosId, "Ny tekst") }
+
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+        }
+
+    @Test
+    fun `utkast kan ikke oppdateres med digisosId som ikke tilhorer klagen`() =
+        runTest {
+            assertThrows<NotFoundException> { service.updateDraft(klageId, UUID.randomUUID(), "Ny tekst") }
+
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+        }
+
+    @Test
+    fun `annen bruker far ikke slette utkast`() =
+        runTest {
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+
+            assertThrows<TilgangskontrollException> { service.deleteDraft(klageId, digisosId) }
+
+            verify(exactly = 0) { klageRepository.delete(any()) }
+        }
+
+    @Test
+    fun `utkast kan ikke slettes med digisosId som ikke tilhorer klagen`() =
+        runTest {
+            assertThrows<NotFoundException> { service.deleteDraft(klageId, UUID.randomUUID()) }
+
+            verify(exactly = 0) { klageRepository.delete(any()) }
+        }
+
+    @Test
+    fun `eier far slette utkast`() =
+        runTest {
+            service.deleteDraft(klageId, digisosId)
+
+            verify(exactly = 1) { klageRepository.delete(klageId) }
+        }
+
+    @Test
+    fun `ukjent klage gir feil uten tilgang til data`() =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns null
+
+            assertThrows<NotFoundException> { service.getDraft(klageId, digisosId) }
+        }
+
+    @Test
+    fun `annen bruker far ikke endre status`() =
+        runTest {
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+
+            assertThrows<TilgangskontrollException> { service.setStatusSendt(klageId, digisosId) }
+            assertThrows<TilgangskontrollException> { service.setStatusFeilet(klageId, digisosId) }
+
+            verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateStatus(any(), any()) }
+        }
+
+    @Test
+    fun `annen bruker far ikke liste utkast for saken`() =
+        runTest {
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+
+            assertThrows<TilgangskontrollException> { service.getOpenDrafts(digisosId) }
+        }
+
+    @Test
+    fun `eier far liste apne utkast`() =
+        runTest {
+            val sendt =
+                metadata.copy(
+                    klageId = UUID.randomUUID(),
+                    status = KlageStatus.SENDT,
+                    sendt = LocalDateTime.of(2026, 1, 3, 3, 4, 5),
+                )
+            every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(metadata, sendt)
+
+            assertThat(service.getOpenDrafts(digisosId)).containsExactly(metadata)
+        }
+
+    private companion object {
+        const val PERSON_ID = "11111111111"
+        const val ANNEN_PERSON_ID = "22222222222"
+    }
+}

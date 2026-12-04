@@ -45,6 +45,7 @@ internal class KlageDraftUseCaseHandlerTest {
         runTest {
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true
+            coEvery { klageService.hentKlageForVedtak(digisosId, vedtakId) } returns null
             coEvery { klageDraftService.createKlage(digisosId, vedtakId) } returns metadata
             every { metricsService.registerKlageOpprettet(true) } just runs
 
@@ -108,6 +109,7 @@ internal class KlageDraftUseCaseHandlerTest {
             val feil = VedtakNotValidException("Fant ikke vedtak")
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true
+            coEvery { klageService.hentKlageForVedtak(digisosId, vedtakId) } returns null
             coEvery { klageDraftService.createKlage(digisosId, vedtakId) } throws feil
             every { metricsService.registerKlageOpprettet(false) } just runs
 

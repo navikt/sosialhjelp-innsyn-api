@@ -23,6 +23,7 @@ internal class KlageMappersTest {
         every { rs.getObject("klage_id", UUID::class.java) } returns klageId
         every { rs.getObject("digisos_id", UUID::class.java) } returns digisosId
         every { rs.getObject("vedtak_filreferanse_id", UUID::class.java) } returns vedtakFilreferanseId
+        every { rs.getString("person_id") } returns "personId"
         every { rs.getObject("opprettet", LocalDateTime::class.java) } returns opprettet
         every { rs.getObject("sendt", LocalDateTime::class.java) } returns sendt
         every { rs.getString("status") } returns status.name
@@ -50,7 +51,7 @@ internal class KlageMappersTest {
         val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", opprettet, sendt, status)
 
         assertThat(metadata.toSqlParams().keys)
-            .containsExactlyInAnyOrder("klageId", "digisosId", "vedtakFilreferanseId", "opprettet", "sendt", "status")
+            .containsExactlyInAnyOrder("klageId", "digisosId", "vedtakFilreferanseId", "personId", "opprettet", "sendt", "status")
         assertThat(metadata.toSqlParams()["status"]).isEqualTo(status.name)
         assertThat(metadata.toSqlParams()["sendt"]).isEqualTo(sendt)
         assertThat(Klage(metadata.klageId, null).toSqlParams().keys).containsExactlyInAnyOrder("id", "begrunnelse")

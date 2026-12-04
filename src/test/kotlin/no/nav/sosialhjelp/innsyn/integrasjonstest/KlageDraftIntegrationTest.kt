@@ -147,7 +147,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `innsending via HTTP markerer klagen sendt og sletter bare dens begrunnelse`() {
+    fun `innsending via HTTP markerer klagen sendt og beholder begrunnelsen til jobben sletter den`() {
         val opprettet = createDraft()
         val annetUtkast = createDraft(annetVedtakId)
         val metadata = metadataRows().single { it.klageId == opprettet.klageId }
@@ -161,7 +161,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(sendtMetadata.sendt).isBetween(forInnsending, TimestampUtil.nowWithMillis())
         assertThat(sendtMetadata).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendtMetadata.sendt))
         assertThat(metadataRows()).containsExactlyInAnyOrder(sendtMetadata, annenMetadata)
-        assertThat(klageRows(opprettet.klageId)).isEmpty()
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
         coVerify(exactly = 1) { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) }
     }
@@ -188,7 +188,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         val sendtMetadata = metadataRows().single()
         assertThat(sendtMetadata.sendt).isBetween(forInnsending, TimestampUtil.nowWithMillis())
         assertThat(sendtMetadata).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendtMetadata.sendt))
-        assertThat(klageRows(opprettet.klageId)).isEmpty()
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
         coVerify(exactly = 2) { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) }
     }
 
@@ -365,8 +365,12 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(opprettet.fiksDigisosId).isEqualTo(digisosId)
         assertThat(opprettet.vedtakId).isEqualTo(vedtakId)
         assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowWithMillis())
-        assertThat(metadataRows().single { it.klageId == opprettet.klageId })
-            .isEqualTo(KlageMetadata(opprettet.klageId, digisosId, vedtakId, "personId", opprettet.opprettet, null, KlageStatus.OPPRETTET))
+        val lagret = metadataRows().single { it.klageId == opprettet.klageId }
+        assertThat(lagret.personId).isNotBlank()
+        assertThat(lagret)
+            .isEqualTo(
+                KlageMetadata(opprettet.klageId, digisosId, vedtakId, lagret.personId, opprettet.opprettet, null, KlageStatus.OPPRETTET),
+            )
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
         return opprettet
     }

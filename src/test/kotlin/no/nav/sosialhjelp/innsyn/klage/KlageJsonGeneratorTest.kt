@@ -12,6 +12,7 @@ import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
 import no.nav.sosialhjelp.innsyn.domain.UtfallVedtak
 import no.nav.sosialhjelp.innsyn.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.pdl.PdlService
 import no.nav.sosialhjelp.innsyn.pdl.dto.PdlNavn
 import no.nav.sosialhjelp.innsyn.responses.ok_digisossak_response
@@ -86,6 +87,39 @@ class KlageJsonGeneratorTest {
             assertThrows<KlageIkkeTilgjengeligException> {
                 jsonKlageGenerator.generateJsonKlage(KlageInput(UUID.randomUUID(), vedtakId, "tekst"), UUID.randomUUID())
             }
+        }
+    }
+
+    @Test
+    suspend fun `Utkast bruker ny saksreferanse ved innsending`() {
+        val fiksDigisosId = UUID.randomUUID()
+        val vedtakId = UUID.randomUUID()
+        val klage = Klage(UUID.randomUUID(), "Dette er en klage")
+        coEvery { eventService.createModel(any()) } returns
+            createModel(fiksDigisosId, vedtakId, enhetsnummer = "1234", nySakReferanse = "ny-saksreferanse")
+
+        val jsonKlage = jsonKlageGenerator.generateJsonKlage(klage, vedtakId, fiksDigisosId)
+
+        assertThat(jsonKlage.klageId).isEqualTo(klage.id.toString())
+        assertThat(jsonKlage.vedtakReferanse.filreferanseId).isEqualTo(vedtakId.toString())
+        assertThat(jsonKlage.vedtakReferanse.referanse).isEqualTo("ny-saksreferanse")
+    }
+
+    @Test
+    suspend fun `Utkast avvises ved innsending naar vedtak ikke kan klages paa`() {
+        val vedtakId = UUID.randomUUID()
+        val klage = Klage(UUID.randomUUID(), "Dette er en klage")
+        for (referanse in listOf(null, "", "  ")) {
+            val model = createModel(vedtakFilreferanseId = vedtakId, nySakReferanse = referanse)
+            assertThat(model.saker.single().vedtak.first().kanKlage).isFalse()
+            coEvery { eventService.createModel(any()) } returns model
+
+            val exception =
+                assertThrows<KlageIkkeTilgjengeligException> {
+                    jsonKlageGenerator.generateJsonKlage(klage, vedtakId, UUID.randomUUID())
+                }
+
+            assertThat(exception.message).isEqualTo("Vedtak mangler vedtaksreferanse")
         }
     }
 

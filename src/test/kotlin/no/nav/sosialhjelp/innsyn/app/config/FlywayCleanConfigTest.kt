@@ -17,17 +17,24 @@ internal class FlywayCleanConfigTest {
 
     @ParameterizedTest
     @CsvSource(
-        "mock-alt,true",
-        "dev,true",
-        "preprod,false",
+        "mock-alt,,true",
+        "dev,,true",
+        "preprod,,false",
+        "'preprod,dev',,false",
+        "preprod,false,false",
+        "preprod,true,true",
+        "'preprod,dev',true,true",
     )
-    fun `clean styres av profil og flagg`(
+    fun `clean styres av profil og property med trygg standardverdi for preprod`(
         profile: String,
+        cleanProperty: String?,
         expectClean: Boolean,
     ) {
         contextRunner
             .withPropertyValues("spring.profiles.active=$profile")
-            .run { context ->
+            .withPropertyValues(
+                *if (cleanProperty == null) emptyArray() else arrayOf("innsyn.flyway.clean-on-startup=$cleanProperty"),
+            ).run { context ->
                 assertThat(context).hasNotFailed()
                 val configuration = Flyway.configure()
                 context.getBean(FlywayConfigurationCustomizer::class.java).customize(configuration)
@@ -60,8 +67,10 @@ internal class FlywayCleanConfigTest {
     )
     fun `andre profiler registrerer ingen clean-konfigurasjon`(profile: String) {
         contextRunner
-            .withPropertyValues("spring.profiles.active=$profile")
-            .run { context ->
+            .withPropertyValues(
+                "spring.profiles.active=$profile",
+                "innsyn.flyway.clean-on-startup=true",
+            ).run { context ->
                 assertThat(context).hasNotFailed()
                 assertThat(context).doesNotHaveBean(FlywayConfigurationCustomizer::class.java)
                 assertThat(context).doesNotHaveBean(FlywayMigrationStrategy::class.java)

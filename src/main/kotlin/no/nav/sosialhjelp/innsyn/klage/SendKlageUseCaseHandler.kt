@@ -4,6 +4,7 @@ import no.nav.sbl.soknadsosialhjelp.klage.JsonKlage
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedleggSpesifikasjon
 import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftService
+import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneService
 import no.nav.sosialhjelp.innsyn.utils.logger
 import no.nav.sosialhjelp.innsyn.vedlegg.FilForOpplasting
 import org.springframework.stereotype.Component
@@ -15,12 +16,19 @@ class SendKlageUseCaseHandler(
     private val metricsService: KlageMetricsService,
     private val klageService: KlageService,
     private val jsonKlageGenerator: JsonKlageGenerator,
+    private val kommuneService: KommuneService,
+    private val klageTilgangService: KlageTilgangService,
 ) {
     suspend fun sendKlage(
         digisosId: UUID,
         klageId: UUID,
     ) {
         val (metadata, klage) = klageDraftService.getDraft(klageId, digisosId) ?: error("Klage med klageId=$klageId finnes ikke")
+
+        kommuneService.validerMottakOgInnsynForKommune(digisosId)
+        if (!klageTilgangService.kanSendeKlage(digisosId)) {
+            throw KlageIkkeTilgjengeligException("Klage er ikke tilgjengelig for denne Nav-enheten")
+        }
 
         klageService
             .hentKlageForVedtak(digisosId, metadata.vedtakFilreferanseId)
@@ -59,7 +67,7 @@ class SendKlageUseCaseHandler(
     ): JsonKlage =
         runCatching { jsonKlageGenerator.generateJsonKlage(klage, vedtakId, digisosId) }
             .onFailure { metricsService.registerKlageSent(success = false) }
-            .getOrElse { throw KlageIkkeSentException("Kunne ikke generere JSON for klageId=${klage.id}", it) }
+            .getOrThrow()
 
     private suspend fun doSendKlage(
         jsonKlage: JsonKlage,

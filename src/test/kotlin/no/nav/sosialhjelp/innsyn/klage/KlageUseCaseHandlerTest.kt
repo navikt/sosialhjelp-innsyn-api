@@ -74,7 +74,7 @@ internal class KlageUseCaseHandlerTest {
 
             val pdfText =
                 Loader.loadPDF(pdfSlot.captured.data.readBytes()).use { PDFTextStripper().getText(it) }
-            assertThat(pdfText).contains(filnavn, "Klagen er send:", "Send til:")
+            assertThat(pdfText).contains(filnavn, "Klaga er send:", "Send til:")
             assertThat(vedleggSlot.captured).isSameAs(vedleggSpesifikasjon)
             coVerify(exactly = 1) { klageService.fetchJsonVedleggSpec(klageId, klageId) }
         }

@@ -45,7 +45,7 @@ internal class KlagePdfGeneratorTest {
             "Eg vil klage på vedtaket",
             "Vedlegg",
             "vedlegg.pdf",
-            "Klagen er send: 01.02.2026 11:15",
+            "Klaga er send: 01.02.2026 11:15",
             "Send til: Nav Testenhet (12345678)",
             "Klaga er elektronisk autentisert med ID-porten.",
         )

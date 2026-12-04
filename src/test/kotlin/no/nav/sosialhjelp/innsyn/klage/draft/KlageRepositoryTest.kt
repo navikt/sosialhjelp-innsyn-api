@@ -113,7 +113,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `markerer klage sendt og sletter bare dens begrunnelse`() {
+    fun `markerer klage sendt og beholder begrunnelsen`() {
         val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
         val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
         klageRepository.createKlage(klageId)
@@ -127,7 +127,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         klageRepository.markAsSent(klageId, sendt)
 
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendt))
-        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Uenig i vedtaket"))
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
         assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
     }
@@ -146,7 +146,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = KlageStatus.MOTTATT_FSL))
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
-        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, null))
     }
 
     @Test

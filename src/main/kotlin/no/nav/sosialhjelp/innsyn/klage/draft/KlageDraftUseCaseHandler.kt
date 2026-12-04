@@ -35,7 +35,10 @@ class KlageDraftUseCaseHandler(
             .getOrThrow()
     }
 
-    suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>? = klageDraftService.getDraft(klageId, digisosId)
+    suspend fun getDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    ): Pair<KlageMetadata, Klage>? = klageDraftService.getDraft(klageId, digisosId)
 
     suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> = klageDraftService.getOpenDrafts(digisosId)
 
@@ -47,7 +50,10 @@ class KlageDraftUseCaseHandler(
         klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
     }
 
-    suspend fun deleteDraft(klageId: UUID, digisosId: UUID) {
+    suspend fun deleteDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    ) {
         runCatching { klageDraftService.deleteDraft(klageId, digisosId) }
             .onSuccess { metricsService.registerKlageAvbrutt() }
             .getOrThrow()
@@ -55,7 +61,10 @@ class KlageDraftUseCaseHandler(
 
     suspend fun kanSendeKlage(fiksDigisosId: UUID): Boolean = klageTilgangService.kanSendeKlage(fiksDigisosId)
 
-    private suspend fun validerIngenKlageForVedtak(digisosId: UUID, vedtakId: UUID) {
+    private suspend fun validerIngenKlageForVedtak(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ) {
         klageService.hentKlageForVedtak(digisosId, vedtakId)?.let {
             throw KlageFinnesAlleredeException("Det finnes allerede en innsend klage for vedtak $vedtakId med klageId ${it.klageId}")
         }

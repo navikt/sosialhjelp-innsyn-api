@@ -104,6 +104,8 @@ class KlageController(
         @PathVariable fiksDigisosId: UUID,
         @PathVariable klageId: UUID,
     ) {
+        tilgangskontroll.sjekkTilgang()
+
         klageDraftUseCaseHandler.deleteDraft(
             klageId = klageId,
             digisosId = fiksDigisosId,

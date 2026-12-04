@@ -2,6 +2,8 @@ package no.nav.sosialhjelp.innsyn.klage.draft
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import no.nav.sosialhjelp.innsyn.app.exceptions.NotFoundException
+import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
@@ -13,17 +15,43 @@ import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
 
 interface KlageDraftService {
-    suspend fun createKlage(digisosId: UUID, vedtakId: UUID,): KlageMetadata
-    suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>?
+    suspend fun createKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): KlageMetadata
+
+    suspend fun getDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    ): Pair<KlageMetadata, Klage>?
+
     suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata>
-    suspend fun updateDraft(klageId: UUID, digisosId: UUID, begrunnelse: String,)
-    suspend fun deleteDraft(klageId: UUID, digisosId: UUID)
-    suspend fun setStatusSendt(klageId: UUID, digisosId: UUID)
-    suspend fun setStatusFeilet(klageId: UUID, digisosId: UUID)
+
+    suspend fun updateDraft(
+        klageId: UUID,
+        digisosId: UUID,
+        begrunnelse: String,
+    )
+
+    suspend fun deleteDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    )
+
+    suspend fun setStatusSendt(
+        klageId: UUID,
+        digisosId: UUID,
+    )
+
+    suspend fun setStatusFeilet(
+        klageId: UUID,
+        digisosId: UUID,
+    )
 }
 
 interface KlageJobService {
     suspend fun deleteBegrunnelse(klageId: UUID)
+
     suspend fun setStatusMottatt(klageId: UUID)
 }
 
@@ -33,7 +61,8 @@ class KlageDraftServiceImpl(
     private val eventService: EventService,
     private val klageRepository: KlageRepository,
     private val transactionTemplate: TransactionTemplate,
-): KlageDraftService, KlageJobService {
+) : KlageDraftService,
+    KlageJobService {
     override suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
@@ -55,7 +84,10 @@ class KlageDraftServiceImpl(
         }
     }
 
-    override suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>? {
+    override suspend fun getDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    ): Pair<KlageMetadata, Klage>? {
         verifiserEierskapForKlageId(klageId, digisosId)
 
         return runQuery {
@@ -89,7 +121,10 @@ class KlageDraftServiceImpl(
         runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
     }
 
-    override suspend fun deleteDraft(klageId: UUID, digisosId: UUID) {
+    override suspend fun deleteDraft(
+        klageId: UUID,
+        digisosId: UUID,
+    ) {
         verifiserEierskapForKlageId(klageId, digisosId)
         runQuery { klageRepository.delete(klageId) }
     }
@@ -102,12 +137,18 @@ class KlageDraftServiceImpl(
         runQuery { klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL) }
     }
 
-    override suspend fun setStatusSendt(klageId: UUID, digisosId: UUID) {
+    override suspend fun setStatusSendt(
+        klageId: UUID,
+        digisosId: UUID,
+    ) {
         verifiserEierskapForKlageId(klageId, digisosId)
         runQuery { klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis()) }
     }
 
-    override suspend fun setStatusFeilet(klageId: UUID, digisosId: UUID) {
+    override suspend fun setStatusFeilet(
+        klageId: UUID,
+        digisosId: UUID,
+    ) {
         verifiserEierskapForKlageId(klageId, digisosId)
         runQuery {
             klageRepository.updateStatus(klageId, KlageStatus.INNSENDING_FEILET)
@@ -123,21 +164,28 @@ class KlageDraftServiceImpl(
         }
     }
 
-    private suspend fun verifiserEierskapForKlageId(klageId: UUID, digisosId: UUID) {
-        klageRepository.getMetadata(klageId)
+    private suspend fun verifiserEierskapForKlageId(
+        klageId: UUID,
+        digisosId: UUID,
+    ) {
+        fiksService.getSoknad(digisosId.toString())
+        klageRepository
+            .getMetadata(klageId)
             ?.also {
-                if (it.digisosId != digisosId) error("Klage med klageId=$klageId tilhører ikke digisosId=$digisosId")
+                if (it.digisosId != digisosId) throw NotFoundException("Fant ikke klage med klageId=$klageId")
                 if (it.personId != personId()) {
-                    throw IllegalAccessException("Bruker har ikke tilgang til klage med klageId=$klageId")
+                    throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=$klageId")
                 }
-            } ?: error("Fant ikke klage med klageId=$klageId")
+            } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
     }
 
     private suspend fun verifiserEierskapForDigisosId(digisosId: UUID) {
-        klageRepository.hentMetadataForDigisosId(digisosId)
+        fiksService.getSoknad(digisosId.toString())
+        klageRepository
+            .hentMetadataForDigisosId(digisosId)
             .also {
-                if(it.any { metadata -> metadata.personId != personId() }) {
-                    throw IllegalAccessException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
+                if (it.any { metadata -> metadata.personId != personId() }) {
+                    throw TilgangskontrollException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
                 }
             }
     }

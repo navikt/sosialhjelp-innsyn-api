@@ -70,12 +70,13 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     private val digisosId = UUID.randomUUID()
     private val vedtakId = UUID.randomUUID()
     private val annetVedtakId = UUID.randomUUID()
+    private lateinit var model: InternalDigisosSoker
 
     @BeforeEach
     fun setUpDraft() {
         (unleash as FakeUnleash).enableAll()
         coEvery { fiksService.getSoknad(digisosId.toString()) } returns createDigisosSak(digisosId)
-        coEvery { eventService.createModel(any()) } returns
+        model =
             InternalDigisosSoker(
                 fiksDigisosId = digisosId.toString(),
                 soknadsmottaker = Soknadsmottaker(navEnhetsnummer = "12345678", navEnhetsnavn = "Nav Testenhet"),
@@ -91,7 +92,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                                         Vedtak(
                                             it.toString(),
                                             "vedtaksreferanse",
-                                            null,
+                                            "ny-saksreferanse-$it",
                                             UtfallVedtak.DELVIS_INNVILGET,
                                             vedtaksFilUrl = "",
                                             dato = LocalDate.now(ZoneId.of("Europe/Oslo")),
@@ -101,6 +102,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                         ),
                     ),
             )
+        coEvery { eventService.createModel(any()) } returns model
         coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommuneInfo()
         coEvery { pdlClient.getPerson(any()) } returns createPdlPerson()
         coEvery { uploadClient.getVedleggJson(any(), any()) } returns JsonVedleggSpesifikasjon()
@@ -190,6 +192,48 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(sendtMetadata).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendtMetadata.sendt))
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
         coVerify(exactly = 2) { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) }
+    }
+
+    @Test
+    fun `utlopt klagefrist gir 400 ved innsending og beholder utkastet`() {
+        val opprettet = createDraft()
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        val metadata = metadataRows().single()
+        model.saker.single().vedtak.first().dato = LocalDate.now(ZoneId.of("Europe/Oslo")).minusWeeks(5)
+
+        post("/${opprettet.klageId}/send")
+            .expectStatus()
+            .isBadRequest
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klagefrist_utlopt")
+
+        assertThat(metadataRows()).containsExactly(metadata)
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `manglende vedtaksreferanse gir 403 ved innsending og beholder utkastet`() {
+        val opprettet = createDraft()
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        val metadata = metadataRows().single()
+        val vedtak = model.saker.single().vedtak.first()
+
+        for (referanse in listOf(null, "", "  ")) {
+            model.saker.single().vedtak[0] = vedtak.copy(nySakReferanse = referanse)
+
+            post("/${opprettet.klageId}/send")
+                .expectStatus()
+                .isForbidden
+                .expectBody()
+                .jsonPath("$.type")
+                .isEqualTo("klage_ikke_tilgjengelig")
+
+            assertThat(metadataRows()).containsExactly(metadata)
+            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+            coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+        }
     }
 
     @Test
@@ -294,6 +338,47 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
         post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `deaktivert klagetoggle etter opprettelse stopper innsending og beholder utkastet`() {
+        val opprettet = createDraft()
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        val metadata = metadataRows().single()
+        (unleash as FakeUnleash).enableAllExcept(KlageTilgangService.KLAGE_TOGGLE)
+
+        post("/${opprettet.klageId}/send")
+            .expectStatus()
+            .isForbidden
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klage_ikke_tilgjengelig")
+
+        assertThat(metadataRows()).containsExactly(metadata)
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `deaktivert mottak etter opprettelse stopper innsending og beholder utkastet`() {
+        val opprettet = createDraft()
+        updateDraft(opprettet.klageId, "Lagret begrunnelse")
+        val metadata = metadataRows().single()
+        val stengtMottak =
+            listOf(
+                kommuneInfo(kanMottaSoknader = false),
+                kommuneInfo(harMidlertidigDeaktivertMottak = true),
+            )
+
+        for (kommune in stengtMottak) {
+            coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommune
+
+            post("/${opprettet.klageId}/send").expectStatus().isEqualTo(503)
+
+            assertThat(metadataRows()).containsExactly(metadata)
+            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+            coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
+        }
     }
 
     @Test
@@ -432,12 +517,15 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .query { rs, _ -> Klage(rs.getObject("id", UUID::class.java), rs.getString("begrunnelse")) }
             .list()
 
-    private fun kommuneInfo(kanMottaSoknader: Boolean = true): KommuneInfo =
+    private fun kommuneInfo(
+        kanMottaSoknader: Boolean = true,
+        harMidlertidigDeaktivertMottak: Boolean = false,
+    ): KommuneInfo =
         KommuneInfo(
             kommunenummer = "1234",
             kanMottaSoknader = kanMottaSoknader,
             kanOppdatereStatus = true,
-            harMidlertidigDeaktivertMottak = false,
+            harMidlertidigDeaktivertMottak = harMidlertidigDeaktivertMottak,
             harMidlertidigDeaktivertOppdateringer = false,
             kontaktpersoner = null,
             harNksTilgang = true,

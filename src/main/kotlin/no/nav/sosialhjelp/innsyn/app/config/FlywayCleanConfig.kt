@@ -1,6 +1,7 @@
 package no.nav.sosialhjelp.innsyn.app.config
 
 import no.nav.sosialhjelp.innsyn.utils.logger
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.annotation.Bean
@@ -12,10 +13,11 @@ import org.springframework.core.env.Environment
 @Profile("!prodgcp & (mock-alt | dev | preprod)")
 class FlywayCleanConfig(
     environment: Environment,
+    @Value("\${innsyn.flyway.clean-on-startup:false}") cleanPreprod: Boolean,
 ) {
     private val cleanOnStartup =
         if (environment.matchesProfiles("preprod")) {
-            CLEAN_PREPROD
+            cleanPreprod
         } else {
             true
         }
@@ -34,7 +36,6 @@ class FlywayCleanConfig(
         }
 
     companion object {
-        private const val CLEAN_PREPROD = false
         private val log by logger()
     }
 }

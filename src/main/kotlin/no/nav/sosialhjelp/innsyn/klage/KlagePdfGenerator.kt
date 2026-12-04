@@ -62,7 +62,7 @@ object KlagePdfGenerator {
         val boldFont = loadFont(document, "SourceSansPro-Bold.ttf")
         val pdf = PdfGenerator(document)
         val manglendeBegrunnelse = if (locale == KlagePdfLocale.NN) "<Grunngjeving ikkje oppgitt>" else "<Begrunnelse ikke oppgitt>"
-        val klagenErSendt = if (locale == KlagePdfLocale.NN) "Klagen er send" else "Klagen er sendt"
+        val klagenErSendt = if (locale == KlagePdfLocale.NN) "Klaga er send" else "Klagen er sendt"
         val sendtTil = if (locale == KlagePdfLocale.NN) "Send til" else "Sendt til"
 
         pdf.addCenteredH3Bold("Klage på vedtak om økonomisk sosialhjelp")

@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.test.web.reactive.server.expectBody
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -357,7 +358,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                 post("/$vedtakId/opprett")
                     .expectStatus()
                     .isOk
-                    .expectBody(OpprettetKlageDto::class.java)
+                    .expectBody<OpprettetKlageDto>()
                     .returnResult()
                     .responseBody,
             )
@@ -365,7 +366,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(opprettet.vedtakId).isEqualTo(vedtakId)
         assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowWithMillis())
         assertThat(metadataRows().single { it.klageId == opprettet.klageId })
-            .isEqualTo(KlageMetadata(opprettet.klageId, digisosId, vedtakId, opprettet.opprettet, null, KlageStatus.OPPRETTET))
+            .isEqualTo(KlageMetadata(opprettet.klageId, digisosId, vedtakId, "personId", opprettet.opprettet, null, KlageStatus.OPPRETTET))
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
         return opprettet
     }
@@ -401,6 +402,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     rs.getObject("klage_id", UUID::class.java),
                     rs.getObject("digisos_id", UUID::class.java),
                     rs.getObject("vedtak_filreferanse_id", UUID::class.java),
+                    rs.getObject("person_id", String::class.java),
                     rs.getObject("opprettet", LocalDateTime::class.java),
                     rs.getObject("sendt", LocalDateTime::class.java),
                     KlageStatus.valueOf(rs.getString("status")),

@@ -20,12 +20,12 @@ class SendKlageUseCaseHandler(
         digisosId: UUID,
         klageId: UUID,
     ) {
-        val (metadata, klage) = klageDraftService.getDraft(klageId) ?: error("Klage med klageId=$klageId finnes ikke")
+        val (metadata, klage) = klageDraftService.getDraft(klageId, digisosId) ?: error("Klage med klageId=$klageId finnes ikke")
 
         klageService
             .hentKlageForVedtak(digisosId, metadata.vedtakFilreferanseId)
             ?.also {
-                klageDraftService.deleteDraft(klageId)
+                klageDraftService.deleteDraft(klageId, digisosId)
                 throw KlageIkkeTilgjengeligException(
                     "Det finnes allerede en innsend klage for vedtak ${metadata.vedtakFilreferanseId} med klageId ${it.klageId}",
                 )
@@ -40,9 +40,9 @@ class SendKlageUseCaseHandler(
         val klagePdf = KlagePdfGenerator.generatePdf(jsonKlage, vedleggJson)
 
         runCatching { doSendKlage(jsonKlage, klagePdf, vedleggJson) }
-            .onSuccess { klageDraftService.setStatusSendt(klageId) }
+            .onSuccess { klageDraftService.setStatusSendt(klageId, digisosId) }
             .getOrElse {
-                klageDraftService.setStatusFeilet(klageId)
+                klageDraftService.setStatusFeilet(klageId, digisosId)
                 throw it
             }
     }

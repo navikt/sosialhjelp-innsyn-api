@@ -3,6 +3,7 @@ CREATE TABLE klage_metadata
     klage_id uuid primary key,
     digisos_id uuid not null,
     vedtak_filreferanse_id uuid not null,
+    person_id varchar(50) not null,
     opprettet timestamp not null,
     sendt timestamp,
     status varchar(50) not null

@@ -1,7 +1,9 @@
 package no.nav.sosialhjelp.innsyn.klage.draft
 
+import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.KlageIkkeTilgjengeligException
 import no.nav.sosialhjelp.innsyn.klage.KlageMetricsService
+import no.nav.sosialhjelp.innsyn.klage.KlageService
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneService
 import org.springframework.stereotype.Component
@@ -11,7 +13,8 @@ import java.util.UUID
 class KlageDraftUseCaseHandler(
     private val kommuneService: KommuneService,
     private val klageTilgangService: KlageTilgangService,
-    private val klageService: KlageDraftService,
+    private val klageDraftService: KlageDraftService,
+    private val klageService: KlageService,
     private val metricsService: KlageMetricsService,
 ) {
     suspend fun createKlage(
@@ -19,44 +22,42 @@ class KlageDraftUseCaseHandler(
         vedtakId: UUID,
     ): KlageMetadata {
         kommuneService.validerMottakOgInnsynForKommune(digisosId)
+
         if (!klageTilgangService.kanSendeKlage(digisosId)) {
             throw KlageIkkeTilgjengeligException("Klage er ikke tilgjengelig for digisosId=$digisosId")
         }
 
-        return runCatching { klageService.createKlage(digisosId, vedtakId) }
+        validerIngenKlageForVedtak(digisosId, vedtakId)
+
+        return runCatching { klageDraftService.createKlage(digisosId, vedtakId) }
             .onFailure { metricsService.registerKlageOpprettet(false) }
             .onSuccess { metricsService.registerKlageOpprettet(true) }
             .getOrThrow()
     }
 
-    private suspend fun validerVedtakHarIkkeKlage(
-        digisosId: UUID,
-        vedtakId: UUID,
-    ) {
-        val eksisterendeKlage = klageService.getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }
-        if (eksisterendeKlage != null) {
-            throw KlageIkkeTilgjengeligException(
-                "Det finnes allerede en klage for vedtak $vedtakId med klageId ${eksisterendeKlage.klageId}",
-            )
-        }
-    }
+    suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>? = klageDraftService.getDraft(klageId, digisosId)
 
-    suspend fun getDraft(klageId: UUID): Pair<KlageMetadata, Klage>? = klageService.getDraft(klageId)
-
-    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> = klageService.getOpenDrafts(digisosId)
+    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> = klageDraftService.getOpenDrafts(digisosId)
 
     suspend fun updateDraft(
         klageId: UUID,
+        digisosId: UUID,
         begrunnelse: String?,
     ) {
-        klageService.updateDraft(klageId, begrunnelse ?: "")
+        klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
     }
 
-    suspend fun deleteDraft(klageId: UUID) {
-        runCatching { klageService.deleteDraft(klageId) }
+    suspend fun deleteDraft(klageId: UUID, digisosId: UUID) {
+        runCatching { klageDraftService.deleteDraft(klageId, digisosId) }
             .onSuccess { metricsService.registerKlageAvbrutt() }
             .getOrThrow()
     }
 
     suspend fun kanSendeKlage(fiksDigisosId: UUID): Boolean = klageTilgangService.kanSendeKlage(fiksDigisosId)
+
+    private suspend fun validerIngenKlageForVedtak(digisosId: UUID, vedtakId: UUID) {
+        klageService.hentKlageForVedtak(digisosId, vedtakId)?.let {
+            throw KlageFinnesAlleredeException("Det finnes allerede en innsend klage for vedtak $vedtakId med klageId ${it.klageId}")
+        }
+    }
 }

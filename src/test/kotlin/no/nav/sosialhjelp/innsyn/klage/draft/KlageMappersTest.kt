@@ -29,7 +29,7 @@ internal class KlageMappersTest {
 
         val metadata = KlageMetadataRowMapper.mapRow(rs, 0)
 
-        assertThat(metadata).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, opprettet, sendt, status))
+        assertThat(metadata).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "personId", opprettet, sendt, status))
     }
 
     @Test
@@ -47,7 +47,7 @@ internal class KlageMappersTest {
     fun `lager sql-parametre med samme navn som i sporringene`(status: KlageStatus) {
         val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
         val sendt = opprettet.plusMinutes(1).takeIf { status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL }
-        val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), opprettet, sendt, status)
+        val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", opprettet, sendt, status)
 
         assertThat(metadata.toSqlParams().keys)
             .containsExactlyInAnyOrder("klageId", "digisosId", "vedtakFilreferanseId", "opprettet", "sendt", "status")

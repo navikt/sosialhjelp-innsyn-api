@@ -32,19 +32,20 @@ internal class KlageDraftUseCaseHandlerTest {
     private val klageId = UUID.randomUUID()
     private val kommuneService = mockk<KommuneService>()
     private val klageTilgangService = mockk<KlageTilgangService>()
-    private val klageService = mockk<KlageDraftService>()
+    private val klageDraftService = mockk<KlageDraftService>()
+    private val klageService = mockk<KlageService>()
     private val metricsService = mockk<KlageMetricsService>()
     private val handler =
-        KlageDraftUseCaseHandler(kommuneService, klageTilgangService, klageService, metricsService)
+        KlageDraftUseCaseHandler(kommuneService, klageTilgangService, klageDraftService, klageService, metricsService)
     private val metadata =
-        KlageMetadata(klageId, digisosId, vedtakId, LocalDateTime.of(2026, 1, 2, 3, 4, 5), null, KlageStatus.OPPRETTET)
+        KlageMetadata(klageId, digisosId, vedtakId, "personId", LocalDateTime.of(2026, 1, 2, 3, 4, 5), null, KlageStatus.OPPRETTET)
 
     @Test
     fun `validerer mottak og klagetilgang for opprettelse og registrerer suksess`() =
         runTest {
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true
-            coEvery { klageService.createKlage(digisosId, vedtakId) } returns metadata
+            coEvery { klageDraftService.createKlage(digisosId, vedtakId) } returns metadata
             every { metricsService.registerKlageOpprettet(true) } just runs
 
             assertThat(handler.createKlage(digisosId, vedtakId)).isSameAs(metadata)
@@ -52,7 +53,7 @@ internal class KlageDraftUseCaseHandlerTest {
             coVerifyOrder {
                 kommuneService.validerMottakOgInnsynForKommune(digisosId)
                 klageTilgangService.kanSendeKlage(digisosId)
-                klageService.createKlage(digisosId, vedtakId)
+                klageDraftService.createKlage(digisosId, vedtakId)
                 metricsService.registerKlageOpprettet(true)
             }
             verify(exactly = 1) { metricsService.registerKlageOpprettet(true) }
@@ -69,7 +70,7 @@ internal class KlageDraftUseCaseHandlerTest {
                 .isSameAs(feil)
 
             coVerify { klageTilgangService wasNot Called }
-            coVerify { klageService wasNot Called }
+            coVerify { klageDraftService wasNot Called }
             verify { metricsService wasNot Called }
         }
 
@@ -83,7 +84,7 @@ internal class KlageDraftUseCaseHandlerTest {
 
             coVerify(exactly = 1) { kommuneService.validerMottakOgInnsynForKommune(digisosId) }
             coVerify(exactly = 1) { klageTilgangService.kanSendeKlage(digisosId) }
-            coVerify { klageService wasNot Called }
+            coVerify { klageDraftService wasNot Called }
             verify { metricsService wasNot Called }
         }
 
@@ -97,7 +98,7 @@ internal class KlageDraftUseCaseHandlerTest {
             assertThat(assertThrows<IllegalStateException> { handler.createKlage(digisosId, vedtakId) })
                 .isSameAs(feil)
 
-            coVerify { klageService wasNot Called }
+            coVerify { klageDraftService wasNot Called }
             verify { metricsService wasNot Called }
         }
 
@@ -107,13 +108,13 @@ internal class KlageDraftUseCaseHandlerTest {
             val feil = VedtakNotValidException("Fant ikke vedtak")
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true
-            coEvery { klageService.createKlage(digisosId, vedtakId) } throws feil
+            coEvery { klageDraftService.createKlage(digisosId, vedtakId) } throws feil
             every { metricsService.registerKlageOpprettet(false) } just runs
 
             assertThat(assertThrows<VedtakNotValidException> { handler.createKlage(digisosId, vedtakId) })
                 .isSameAs(feil)
 
-            coVerify(exactly = 1) { klageService.createKlage(digisosId, vedtakId) }
+            coVerify(exactly = 1) { klageDraftService.createKlage(digisosId, vedtakId) }
             verify(exactly = 1) { metricsService.registerKlageOpprettet(false) }
             verify(exactly = 0) { metricsService.registerKlageOpprettet(true) }
         }
@@ -124,30 +125,30 @@ internal class KlageDraftUseCaseHandlerTest {
     fun `henter utkast med lagret begrunnelse`(begrunnelse: String?) =
         runTest {
             val utkast = metadata to Klage(klageId, begrunnelse)
-            coEvery { klageService.getDraft(klageId) } returns utkast
+            coEvery { klageDraftService.getDraft(klageId, digisosId) } returns utkast
 
-            assertThat(handler.getDraft(klageId)).isSameAs(utkast)
+            assertThat(handler.getDraft(klageId, digisosId)).isSameAs(utkast)
 
-            coVerify(exactly = 1) { klageService.getDraft(klageId) }
+            coVerify(exactly = 1) { klageDraftService.getDraft(klageId, digisosId) }
         }
 
     @Test
     fun `returnerer null naar draftservicen ikke finner utkast`() =
         runTest {
-            coEvery { klageService.getDraft(klageId) } returns null
+            coEvery { klageDraftService.getDraft(klageId, digisosId) } returns null
 
-            assertThat(handler.getDraft(klageId)).isNull()
+            assertThat(handler.getDraft(klageId, digisosId)).isNull()
 
-            coVerify(exactly = 1) { klageService.getDraft(klageId) }
+            coVerify(exactly = 1) { klageDraftService.getDraft(klageId, digisosId) }
         }
 
     @Test
     fun `videreformidler feil ved henting av utkast`() =
         runTest {
             val feil = IllegalStateException("Kunne ikke hente utkast")
-            coEvery { klageService.getDraft(klageId) } throws feil
+            coEvery { klageDraftService.getDraft(klageId, digisosId) } throws feil
 
-            assertThat(assertThrows<IllegalStateException> { handler.getDraft(klageId) }).isSameAs(feil)
+            assertThat(assertThrows<IllegalStateException> { handler.getDraft(klageId, digisosId) }).isSameAs(feil)
         }
 
     @ParameterizedTest
@@ -155,33 +156,33 @@ internal class KlageDraftUseCaseHandlerTest {
     @ValueSource(strings = ["Uenig i vedtaket"])
     fun `oppdaterer utkast og erstatter null begrunnelse med tom tekst`(begrunnelse: String?) =
         runTest {
-            coEvery { klageService.updateDraft(klageId, begrunnelse ?: "") } just runs
+            coEvery { klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "") } just runs
 
-            handler.updateDraft(klageId, begrunnelse)
+            handler.updateDraft(klageId, digisosId, begrunnelse)
 
-            coVerify(exactly = 1) { klageService.updateDraft(klageId, begrunnelse ?: "") }
+            coVerify(exactly = 1) { klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "") }
         }
 
     @Test
     fun `videreformidler feil ved oppdatering av utkast`() =
         runTest {
             val feil = IllegalStateException("Kunne ikke oppdatere utkast")
-            coEvery { klageService.updateDraft(klageId, "Tekst") } throws feil
+            coEvery { klageDraftService.updateDraft(klageId, digisosId, "Tekst") } throws feil
 
-            assertThat(assertThrows<IllegalStateException> { handler.updateDraft(klageId, "Tekst") })
+            assertThat(assertThrows<IllegalStateException> { handler.updateDraft(klageId, digisosId, "Tekst") })
                 .isSameAs(feil)
         }
 
     @Test
     fun `sletter utkast og registrerer avbrutt klage etter vellykket sletting`() =
         runTest {
-            coEvery { klageService.deleteDraft(klageId) } just runs
+            coEvery { klageDraftService.deleteDraft(klageId, digisosId) } just runs
             every { metricsService.registerKlageAvbrutt() } just runs
 
-            handler.deleteDraft(klageId)
+            handler.deleteDraft(klageId, digisosId)
 
             coVerifyOrder {
-                klageService.deleteDraft(klageId)
+                klageDraftService.deleteDraft(klageId, digisosId)
                 metricsService.registerKlageAvbrutt()
             }
             verify(exactly = 1) { metricsService.registerKlageAvbrutt() }
@@ -191,11 +192,11 @@ internal class KlageDraftUseCaseHandlerTest {
     fun `videreformidler slettefeil uten aa registrere avbrutt klage`() =
         runTest {
             val feil = IllegalStateException("Kunne ikke slette utkast")
-            coEvery { klageService.deleteDraft(klageId) } throws feil
+            coEvery { klageDraftService.deleteDraft(klageId, digisosId) } throws feil
 
-            assertThat(assertThrows<IllegalStateException> { handler.deleteDraft(klageId) }).isSameAs(feil)
+            assertThat(assertThrows<IllegalStateException> { handler.deleteDraft(klageId, digisosId) }).isSameAs(feil)
 
-            coVerify(exactly = 1) { klageService.deleteDraft(klageId) }
+            coVerify(exactly = 1) { klageDraftService.deleteDraft(klageId, digisosId) }
             verify { metricsService wasNot Called }
         }
 
@@ -209,7 +210,7 @@ internal class KlageDraftUseCaseHandlerTest {
 
             coVerify(exactly = 1) { klageTilgangService.kanSendeKlage(digisosId) }
             coVerify { kommuneService wasNot Called }
-            coVerify { klageService wasNot Called }
+            coVerify { klageDraftService wasNot Called }
             verify { metricsService wasNot Called }
         }
 

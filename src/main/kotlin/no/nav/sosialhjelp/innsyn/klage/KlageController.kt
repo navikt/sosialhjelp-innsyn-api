@@ -50,7 +50,7 @@ class KlageController(
         tilgangskontroll.sjekkTilgang()
 
         return klageDraftUseCaseHandler
-            .getDraft(klageId = klageId)
+            .getDraft(klageId = klageId, digisosId = fiksDigisosId)
             ?.toKlageUtkastDto()
             ?: throw NotFoundException("Fant ikke klage med id $klageId")
     }
@@ -80,6 +80,7 @@ class KlageController(
 
         klageDraftUseCaseHandler.updateDraft(
             klageId = klageId,
+            digisosId = fiksDigisosId,
             begrunnelse = input.tekst,
         )
     }
@@ -104,6 +105,7 @@ class KlageController(
     ) {
         klageDraftUseCaseHandler.deleteDraft(
             klageId = klageId,
+            digisosId = fiksDigisosId,
         )
     }
 

@@ -16,6 +16,17 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+enum class KlagePdfLocale {
+    NB,
+    NN,
+    ;
+
+    companion object {
+        fun fromQueryParam(locale: String?): KlagePdfLocale =
+            if (locale?.trim().equals("nn", ignoreCase = true) || locale?.trim().equals("nn-NO", ignoreCase = true)) NN else NB
+    }
+}
+
 object KlagePdfGenerator {
     private const val MARGIN = 40f
     private const val BODY_FONT_SIZE = 12f
@@ -28,9 +39,10 @@ object KlagePdfGenerator {
     fun generatePdf(
         jsonKlage: JsonKlage,
         vedleggSpesifikasjon: JsonVedleggSpesifikasjon,
+        locale: KlagePdfLocale = KlagePdfLocale.NB,
     ): FilForOpplasting =
         PDDocument()
-            .use { document -> generateKlagePdf(document, jsonKlage, vedleggSpesifikasjon) }
+            .use { document -> generateKlagePdf(document, jsonKlage, vedleggSpesifikasjon, locale) }
             .let { pdf ->
                 FilForOpplasting(
                     filnavn = Filename("klage.pdf"),
@@ -44,10 +56,14 @@ object KlagePdfGenerator {
         document: PDDocument,
         jsonKlage: JsonKlage,
         vedleggSpesifikasjon: JsonVedleggSpesifikasjon,
+        locale: KlagePdfLocale,
     ): ByteArray {
         val regularFont = loadFont(document, "SourceSansPro-Regular.ttf")
         val boldFont = loadFont(document, "SourceSansPro-Bold.ttf")
         val pdf = PdfGenerator(document)
+        val manglendeBegrunnelse = if (locale == KlagePdfLocale.NN) "<Grunngjeving ikkje oppgitt>" else "<Begrunnelse ikke oppgitt>"
+        val klagenErSendt = if (locale == KlagePdfLocale.NN) "Klagen er send" else "Klagen er sendt"
+        val sendtTil = if (locale == KlagePdfLocale.NN) "Send til" else "Sendt til"
 
         pdf.addCenteredH3Bold("Klage på vedtak om økonomisk sosialhjelp")
         addCenteredText(pdf, boldFont, jsonKlage.getFullName().uppercase())
@@ -58,7 +74,7 @@ object KlagePdfGenerator {
         addBodyHeading(pdf, boldFont, "Vedtaksreferanse: ${jsonKlage.vedtakReferanse.referanse}")
         pdf.addBlankLine()
 
-        addBodyText(pdf, regularFont, jsonKlage.begrunnelse?.klageTekst ?: "<Begrunnelse ikke oppgitt>")
+        addBodyText(pdf, regularFont, jsonKlage.begrunnelse?.klageTekst ?: manglendeBegrunnelse)
         pdf.addBlankLine()
 
         addBodyHeading(pdf, boldFont, "Vedlegg")
@@ -72,11 +88,12 @@ object KlagePdfGenerator {
         pdf.addBlankLine()
         pdf.addBlankLine()
 
-        addBodyText(pdf, boldFont, "Klagen er sendt: ${jsonKlage.innsendingstidspunkt.toOsloDisplayTime()}")
-        addBodyText(pdf, boldFont, "Sendt til: ${jsonKlage.getMottakerInfo()}")
+        addBodyText(pdf, boldFont, "$klagenErSendt: ${jsonKlage.innsendingstidspunkt.toOsloDisplayTime()}")
+        addBodyText(pdf, boldFont, "$sendtTil: ${jsonKlage.getMottakerInfo()}")
 
         pdf.addBlankLine()
-        addBodyText(pdf, regularFont, "Klagen er elektronisk autentisert med ID-porten.")
+        val klagen = if (locale == KlagePdfLocale.NN) "Klaga" else "Klagen"
+        addBodyText(pdf, regularFont, "$klagen er elektronisk autentisert med ID-porten.")
         return pdf.finish()
     }
 

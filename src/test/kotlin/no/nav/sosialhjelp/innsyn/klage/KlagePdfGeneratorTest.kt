@@ -25,6 +25,35 @@ import java.util.UUID
 
 internal class KlagePdfGeneratorTest {
     @Test
+    fun `locale velger nynorsk kun for nn og nn-NO`() {
+        listOf("nn", "NN", "nn-NO", " NN-no ").forEach {
+            assertThat(KlagePdfLocale.fromQueryParam(it)).isEqualTo(KlagePdfLocale.NN)
+        }
+        listOf(null, "", "nb", "en", "nn-SE", "nynorsk").forEach {
+            assertThat(KlagePdfLocale.fromQueryParam(it)).isEqualTo(KlagePdfLocale.NB)
+        }
+    }
+
+    @Test
+    fun `PDF på nynorsk viser oversatte tekster og brukerens tekst`() {
+        val klage = testKlage(tekst = "Eg vil klage på vedtaket")
+        val extracted = extractText(KlagePdfGenerator.generatePdf(klage, vedleggSpec("vedlegg.pdf"), KlagePdfLocale.NN))
+
+        assertThat(extracted).containsSubsequence(
+            "Klage på vedtak om økonomisk sosialhjelp",
+            "Vedtaksreferanse: 20260110-72",
+            "Eg vil klage på vedtaket",
+            "Vedlegg",
+            "vedlegg.pdf",
+            "Klagen er send: 01.02.2026 11:15",
+            "Send til: Nav Testenhet (12345678)",
+            "Klaga er elektronisk autentisert med ID-porten.",
+        )
+        val utenBegrunnelse = extractText(KlagePdfGenerator.generatePdf(klage.copy(begrunnelse = null), vedleggSpec(), KlagePdfLocale.NN))
+        assertThat(utenBegrunnelse).contains("<Grunngjeving ikkje oppgitt>", "Ingen vedlegg")
+    }
+
+    @Test
     fun `PDF inneholder klagefelter og Oslo-tid for sommer og vinter`() {
         val klage = testKlage(tekst = "Første linje\r\nAndre linje\rTredje linje")
         val vedlegg = vedleggSpec("vedlegg-rapport.pdf")

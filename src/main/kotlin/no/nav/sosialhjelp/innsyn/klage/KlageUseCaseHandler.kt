@@ -75,6 +75,10 @@ class KlageIkkeSentException(
     cause: Throwable,
 ) : RuntimeException(message, cause)
 
+class KlageFinnesAlleredeException(
+    message: String,
+) : RuntimeException(message)
+
 class KlageValidationException(
     message: String,
     val reason: Reason,

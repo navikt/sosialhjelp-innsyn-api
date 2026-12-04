@@ -7,3 +7,7 @@ spring:
       port: ${REDIS_PORT_CACHE}
       ssl:
         enabled: true
+
+innsyn:
+  flyway:
+    clean-on-startup: false

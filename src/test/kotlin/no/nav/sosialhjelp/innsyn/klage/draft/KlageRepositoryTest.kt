@@ -1,0 +1,302 @@
+package no.nav.sosialhjelp.innsyn.klage.draft
+
+import no.nav.sosialhjelp.innsyn.integrasjonstest.AbstractIntegrationTest
+import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDateTime
+import java.util.UUID
+
+class KlageRepositoryTest : AbstractIntegrationTest() {
+    @Autowired
+    private lateinit var klageRepository: KlageRepository
+
+    @Autowired
+    private lateinit var jdbcClient: JdbcClient
+
+    @Test
+    fun `oppretter klage med metadata og uten begrunnelse`() {
+        val digisosId = UUID.randomUUID()
+        val vedtakId = UUID.randomUUID()
+        val forOppretting = TimestampUtil.nowWithMillis()
+
+        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID)
+
+        val etterOppretting = TimestampUtil.nowWithMillis()
+        val metadata = requireNotNull(klageRepository.getMetadata(klageId))
+        assertThat(metadata.klageId).isEqualTo(klageId)
+        assertThat(metadata.personId).isEqualTo(PERSON_ID)
+        assertThat(metadata.digisosId).isEqualTo(digisosId)
+        assertThat(metadata.vedtakFilreferanseId).isEqualTo(vedtakId)
+        assertThat(metadata.opprettet).isBetween(forOppretting, etterOppretting)
+        assertThat(metadata.sendt).isNull()
+        assertThat(metadata.status).isEqualTo(KlageStatus.OPPRETTET)
+        assertThat(klageRepository.getKlage(klageId)).isNull()
+    }
+
+    @Test
+    fun `oppretter unike klager for samme vedtak`() {
+        val digisosId = UUID.randomUUID()
+        val vedtakId = UUID.randomUUID()
+
+        val forsteKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID)
+        val andreKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID)
+
+        assertThat(andreKlageId).isNotEqualTo(forsteKlageId)
+        assertThat(klageRepository.hentMetadataForVedtakId(vedtakId).map { it.klageId })
+            .containsExactlyInAnyOrder(forsteKlageId, andreKlageId)
+    }
+
+    @Test
+    fun `oppdaterer bare begrunnelsen til valgt klage`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        lagreBegrunnelse(klageId)
+        lagreBegrunnelse(annenKlageId)
+        val metadata = klageRepository.getMetadata(klageId)
+
+        klageRepository.updateKlage(klageId, "Oppdatert begrunnelse")
+
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Oppdatert begrunnelse"))
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
+    }
+
+    @Test
+    fun `lagrer og oppdaterer begrunnelse paa nytt utkast`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        klageRepository.createKlage(klageId)
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, null))
+
+        klageRepository.updateKlage(klageId, "Ny begrunnelse")
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Ny begrunnelse"))
+
+        klageRepository.updateKlage(klageId, "Oppdatert begrunnelse")
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Oppdatert begrunnelse"))
+    }
+
+    @Test
+    fun `sletter bare begrunnelsen til valgt klage og beholder metadata`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        lagreBegrunnelse(klageId)
+        lagreBegrunnelse(annenKlageId)
+        val metadata = klageRepository.getMetadata(klageId)
+
+        klageRepository.slettBegrunnelse(klageId)
+
+        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+    }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["SENDT", "MOTTATT_FSL"], mode = EnumSource.Mode.EXCLUDE)
+    fun `oppdaterer bare status til valgt klage`(status: KlageStatus) {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        lagreBegrunnelse(klageId)
+        val metadata = requireNotNull(klageRepository.getMetadata(klageId))
+        val annenMetadata = klageRepository.getMetadata(annenKlageId)
+
+        klageRepository.updateStatus(klageId, status)
+
+        val oppdatert = requireNotNull(klageRepository.getMetadata(klageId))
+        assertThat(oppdatert).isEqualTo(metadata.copy(status = status))
+        assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Uenig i vedtaket"))
+    }
+
+    @Test
+    fun `markerer klage sendt og beholder begrunnelsen`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        klageRepository.createKlage(klageId)
+        klageRepository.updateKlage(klageId, "Uenig i vedtaket")
+        lagreBegrunnelse(annenKlageId)
+        val metadata = requireNotNull(klageRepository.getMetadata(klageId))
+        val annenMetadata = klageRepository.getMetadata(annenKlageId)
+        val sendt = TimestampUtil.nowWithMillis()
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Uenig i vedtaket"))
+
+        klageRepository.markAsSent(klageId, sendt)
+
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendt))
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, "Uenig i vedtaket"))
+        assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+    }
+
+    @Test
+    fun `oppdaterer sendt klage til mottatt og beholder opprinnelig sendetidspunkt`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        klageRepository.createKlage(klageId)
+        val sendt = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
+        klageRepository.markAsSent(klageId, sendt)
+        val metadata = requireNotNull(klageRepository.getMetadata(klageId))
+        val annenMetadata = klageRepository.getMetadata(annenKlageId)
+
+        klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL)
+
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = KlageStatus.MOTTATT_FSL))
+        assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
+        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, null))
+    }
+
+    @Test
+    fun `henter bare metadata for valgt digisosId sortert etter opprettet`() {
+        val digisosId = UUID.randomUUID()
+        val eldste = nyMetadata(digisosId = digisosId)
+        val nyeste = nyMetadata(digisosId = digisosId, opprettet = eldste.opprettet.plusDays(1))
+        lagreMetadata(nyeste)
+        lagreMetadata(nyMetadata())
+        lagreMetadata(eldste)
+
+        assertThat(klageRepository.hentMetadataForDigisosId(digisosId)).containsExactly(eldste, nyeste)
+    }
+
+    @Test
+    fun `henter bare metadata for valgt vedtakId sortert etter opprettet`() {
+        val vedtakId = UUID.randomUUID()
+        val eldste = nyMetadata(vedtakId = vedtakId)
+        val nyeste = nyMetadata(vedtakId = vedtakId, opprettet = eldste.opprettet.plusDays(1))
+        lagreMetadata(nyeste)
+        lagreMetadata(nyMetadata(digisosId = eldste.digisosId))
+        lagreMetadata(eldste)
+
+        assertThat(klageRepository.hentMetadataForVedtakId(vedtakId)).containsExactly(eldste, nyeste)
+    }
+
+    @Test
+    @Transactional
+    fun `oppslag per sak og vedtak bruker indekser uten separat sortering`() {
+        jdbcClient
+            .sql(
+                """
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, opprettet, status)
+                SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'person', localtimestamp, 'OPPRETTET'
+                FROM generate_series(1, 10000)
+                """.trimIndent(),
+            ).update()
+        val metadata = nyMetadata()
+        lagreMetadata(metadata)
+        jdbcClient.sql("ANALYZE klage_metadata").update()
+
+        val sakPlan =
+            jdbcClient
+                .sql(
+                    """
+                    EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+                    SELECT * FROM klage_metadata WHERE digisos_id = :digisosId ORDER BY opprettet
+                    """.trimIndent(),
+                ).param("digisosId", metadata.digisosId)
+                .query(String::class.java)
+                .list()
+                .joinToString("\n")
+        val vedtakPlan =
+            jdbcClient
+                .sql(
+                    """
+                    EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+                    SELECT * FROM klage_metadata WHERE vedtak_filreferanse_id = :vedtakId ORDER BY opprettet
+                    """.trimIndent(),
+                ).param("vedtakId", metadata.vedtakFilreferanseId)
+                .query(String::class.java)
+                .list()
+                .joinToString("\n")
+
+        assertThat(sakPlan)
+            .contains("Index Scan using idx_klage_metadata_digisos_id_opprettet")
+            .doesNotContain("Sort ")
+        assertThat(vedtakPlan)
+            .contains("Index Scan using idx_klage_metadata_vedtak_filreferanse_id_opprettet")
+            .doesNotContain("Sort ")
+    }
+
+    @Test
+    fun `sletting av metadata sletter klagen uten aa slette andre klager`() {
+        val digisosId = UUID.randomUUID()
+        val vedtakId = UUID.randomUUID()
+        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID)
+        lagreBegrunnelse(klageId)
+        lagreBegrunnelse(annenKlageId)
+        val annenMetadata = klageRepository.getMetadata(annenKlageId)
+
+        assertThat(klageRepository.delete(klageId)).isTrue()
+
+        assertThat(klageRepository.getMetadata(klageId)).isNull()
+        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+    }
+
+    @Test
+    fun `sletting av klage beholder metadata og andre klager`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID)
+        lagreBegrunnelse(klageId)
+        lagreBegrunnelse(annenKlageId)
+        val metadata = klageRepository.getMetadata(klageId)
+
+        assertThat(klageRepository.deleteKlage(klageId)).isTrue()
+
+        assertThat(klageRepository.getKlage(klageId)).isNull()
+        assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
+        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, "Uenig i vedtaket"))
+        assertThat(klageRepository.deleteKlage(klageId)).isFalse()
+    }
+
+    @Test
+    fun `henter null for ukjent klage`() {
+        assertThat(klageRepository.getMetadata(UUID.randomUUID())).isNull()
+        assertThat(klageRepository.getKlage(UUID.randomUUID())).isNull()
+        assertThat(klageRepository.hentMetadataForDigisosId(UUID.randomUUID())).isEmpty()
+        assertThat(klageRepository.hentMetadataForVedtakId(UUID.randomUUID())).isEmpty()
+        assertThat(klageRepository.delete(UUID.randomUUID())).isFalse()
+        assertThat(klageRepository.deleteKlage(UUID.randomUUID())).isFalse()
+    }
+
+    private fun lagreBegrunnelse(klageId: UUID) {
+        jdbcClient
+            .sql("INSERT INTO klage (id, begrunnelse) VALUES (:id, :begrunnelse)")
+            .params(Klage(klageId, "Uenig i vedtaket").toSqlParams())
+            .update()
+    }
+
+    private fun lagreMetadata(metadata: KlageMetadata) {
+        jdbcClient
+            .sql(
+                """
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, opprettet, sendt, status)
+                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :opprettet, :sendt, :status)
+                """.trimIndent(),
+            ).params(metadata.toSqlParams())
+            .update()
+    }
+
+    private fun nyMetadata(
+        digisosId: UUID = UUID.randomUUID(),
+        vedtakId: UUID = UUID.randomUUID(),
+        opprettet: LocalDateTime = LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+    ): KlageMetadata =
+        KlageMetadata(
+            klageId = UUID.randomUUID(),
+            digisosId = digisosId,
+            vedtakFilreferanseId = vedtakId,
+            personId = PERSON_ID,
+            opprettet = opprettet,
+            sendt = null,
+            status = KlageStatus.OPPRETTET,
+        )
+
+    private companion object {
+        const val PERSON_ID = "12345678910"
+    }
+}

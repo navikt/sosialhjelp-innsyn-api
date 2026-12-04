@@ -491,7 +491,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     }
 }
 
-private fun createFiksKlageDto(
+internal fun createFiksKlageDto(
     klageId: UUID,
     vedtakId: UUID,
     digisosId: UUID,

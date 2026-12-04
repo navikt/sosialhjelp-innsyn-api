@@ -1,27 +1,37 @@
 package no.nav.sosialhjelp.innsyn.app.config
 
 import no.nav.sosialhjelp.innsyn.utils.logger
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
+import org.springframework.core.env.Environment
 
-/**
- * Sletter alle databaseobjekter og migrerer på nytt ved hver oppstart med mock-alt (mock-miljøet og lokalt),
- * der databasen ikke har data som må tas vare på.
- */
 @Configuration
-@Profile("mock-alt")
-class FlywayCleanConfig {
+@Profile("!prodgcp & (mock-alt | dev | preprod)")
+class FlywayCleanConfig(
+    environment: Environment,
+    @Value("\${innsyn.flyway.clean-on-startup:false}") cleanPreprod: Boolean,
+) {
+    private val cleanOnStartup =
+        if (environment.matchesProfiles("preprod")) {
+            cleanPreprod
+        } else {
+            true
+        }
+
     @Bean
-    fun flywayCleanEnabler() = FlywayConfigurationCustomizer { it.cleanDisabled(false) }
+    fun flywayCleanEnabler() = FlywayConfigurationCustomizer { it.cleanDisabled(!cleanOnStartup) }
 
     @Bean
     fun cleanMigrateStrategy() =
         FlywayMigrationStrategy { flyway ->
-            log.warn("Profil mock-alt: sletter databasen før migrering")
-            flyway.clean()
+            if (cleanOnStartup) {
+                log.warn("Sletter databaseobjekter før Flyway-migrering")
+                flyway.clean()
+            }
             flyway.migrate()
         }
 

@@ -35,8 +35,10 @@ import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KlageDto
 import no.nav.sosialhjelp.innsyn.klage.KlageInput
 import no.nav.sosialhjelp.innsyn.klage.KlageMetricsService
+import no.nav.sosialhjelp.innsyn.klage.KlagePdfLocale
 import no.nav.sosialhjelp.innsyn.klage.KlageRef
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
+import no.nav.sosialhjelp.innsyn.klage.KlageUseCaseHandler
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil.nowWithMillis
 import no.nav.sosialhjelp.innsyn.klage.fiks.DokumentInfoDto
@@ -104,6 +106,9 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     @MockkBean(relaxed = true)
     private lateinit var klageMetricsService: KlageMetricsService
 
+    @MockkSpyBean
+    private lateinit var klageUseCaseHandler: KlageUseCaseHandler
+
     @Test
     fun `Klage på vedtak uten vedtaksreferanse avvises før sending`() {
         val digisosId = UUID.randomUUID()
@@ -126,8 +131,9 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
-    @Test
-    fun `Sende klage skal lagres`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["", "nn", "nn-NO", "nb", "en"])
+    fun `Sende klage skal lagres med valgt locale`(locale: String) {
         val digisosId = UUID.randomUUID()
         val klageId = UUID.randomUUID()
         val vedtakFilreferanseId = UUID.randomUUID()
@@ -158,18 +164,16 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         coEvery { fiksService.getDocument(any<UUID>(), any<UUID>(), JsonKlage::class.java, any()) } returns
             createKlageJson(fiksKlageDto)
 
+        val input = KlageInput(klageId, vedtakFilreferanseId, "Dette er en testklage")
         doPost(
-            uri = POST_KLAGE,
+            uri = if (locale.isEmpty()) POST_KLAGE else "$POST_KLAGE?locale=$locale",
             digisosId = digisosId,
-            body =
-                KlageInput(
-                    klageId = klageId,
-                    vedtakId = vedtakFilreferanseId,
-                    tekst = "Dette er en testklage",
-                ),
+            body = input,
         )
 
         coVerify(exactly = 1) { fiksKlageClient.sendKlage(digisosId, klageId, vedtakFilreferanseId, any()) }
+        val expectedLocale = if (locale == "nn" || locale == "nn-NO") KlagePdfLocale.NN else KlagePdfLocale.NB
+        coVerify(exactly = 1) { klageUseCaseHandler.sendKlage(digisosId, input, expectedLocale) }
     }
 
     @ParameterizedTest

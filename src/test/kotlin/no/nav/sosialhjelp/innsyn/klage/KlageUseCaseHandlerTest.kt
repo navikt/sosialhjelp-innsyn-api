@@ -70,11 +70,11 @@ internal class KlageUseCaseHandlerTest {
             coEvery { klageService.sendKlage(jsonKlage, capture(pdfSlot), capture(vedleggSlot)) } just runs
             coEvery { klageService.hentKlage(digisosId, klageId) } returns mockk()
 
-            handler.sendKlage(digisosId, input)
+            handler.sendKlage(digisosId, input, KlagePdfLocale.NN)
 
             val pdfText =
                 Loader.loadPDF(pdfSlot.captured.data.readBytes()).use { PDFTextStripper().getText(it) }
-            assertThat(pdfText).contains(filnavn)
+            assertThat(pdfText).contains(filnavn, "Klagen er send:", "Send til:")
             assertThat(vedleggSlot.captured).isSameAs(vedleggSpesifikasjon)
             coVerify(exactly = 1) { klageService.fetchJsonVedleggSpec(klageId, klageId) }
         }

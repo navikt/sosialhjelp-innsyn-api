@@ -18,6 +18,7 @@ class KlageUseCaseHandler(
     suspend fun sendKlage(
         digisosId: UUID,
         input: KlageInput,
+        locale: KlagePdfLocale = KlagePdfLocale.NB,
     ): KlageDto {
         kommuneService.validerMottakOgInnsynForKommune(digisosId)
         if (!klageTilgangService.kanSendeKlage(digisosId)) {
@@ -38,7 +39,7 @@ class KlageUseCaseHandler(
                 fiksDigisosId = digisosId,
                 input = input,
             )
-        val klagePdf = KlagePdfGenerator.generatePdf(jsonKlage, vedleggJson)
+        val klagePdf = KlagePdfGenerator.generatePdf(jsonKlage, vedleggJson, locale)
 
         runCatching {
             klageService.sendKlage(jsonKlage, klagePdf, vedleggJson)

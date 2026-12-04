@@ -74,6 +74,8 @@ object KlagePdfGenerator {
         addBodyHeading(pdf, boldFont, "Vedtaksreferanse: ${jsonKlage.vedtakReferanse.referanse}")
         pdf.addBlankLine()
 
+        val hvorforUenig = if (locale == KlagePdfLocale.NN) "Kvifor er du usamd i vedtaket?" else "Hvorfor er du uenig i vedtaket?"
+        addBodyHeading(pdf, boldFont, hvorforUenig)
         addBodyText(pdf, regularFont, jsonKlage.begrunnelse?.klageTekst ?: manglendeBegrunnelse)
         pdf.addBlankLine()
 

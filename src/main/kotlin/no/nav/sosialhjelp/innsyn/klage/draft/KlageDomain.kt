@@ -7,6 +7,7 @@ data class KlageMetadata(
     val klageId: UUID,
     val digisosId: UUID,
     val vedtakFilreferanseId: UUID,
+    val personId: String,
     val opprettet: LocalDateTime,
     val sendt: LocalDateTime?,
     val status: KlageStatus,

@@ -5,55 +5,60 @@ import kotlinx.coroutines.withContext
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
-import no.nav.sosialhjelp.innsyn.klage.KlageService
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
+import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
+
+interface KlageDraftService {
+    suspend fun createKlage(digisosId: UUID, vedtakId: UUID,): KlageMetadata
+    suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>?
+    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata>
+    suspend fun updateDraft(klageId: UUID, digisosId: UUID, begrunnelse: String,)
+    suspend fun deleteDraft(klageId: UUID, digisosId: UUID)
+    suspend fun setStatusSendt(klageId: UUID, digisosId: UUID)
+    suspend fun setStatusFeilet(klageId: UUID, digisosId: UUID)
+}
+
+interface KlageJobService {
+    suspend fun deleteBegrunnelse(klageId: UUID)
+    suspend fun setStatusMottatt(klageId: UUID)
+}
 
 @Service
-class KlageDraftService(
+class KlageDraftServiceImpl(
     private val fiksService: FiksService,
     private val eventService: EventService,
-    private val klageService: KlageService,
     private val klageRepository: KlageRepository,
     private val transactionTemplate: TransactionTemplate,
-) {
-    suspend fun createKlage(
+): KlageDraftService, KlageJobService {
+    override suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
     ): KlageMetadata {
+        validerVedtakHarIngenKlage(digisosId, vedtakId)
+
         val digisosSak = fiksService.getSoknad(digisosId.toString())
         val model = eventService.createModel(digisosSak)
         if (model.saker.flatMap { it.vedtak }.none { it.id == vedtakId.toString() }) {
             throw VedtakNotValidException("Fant ikke vedtak med vedtaksreferanse $vedtakId")
         }
 
-        validerVedtakHarIngenKlage(digisosId, vedtakId)
+        val personId = personId()
 
         return runInTransaction {
-            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId)
+            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId)
             klageRepository.createKlage(klageId)
             klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
         }
     }
 
-    private suspend fun validerVedtakHarIngenKlage(
-        digisosId: UUID,
-        vedtakId: UUID,
-    ) {
-        getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }?.let {
-            throw KlageFinnesAlleredeException("Det finnes allerede en klage for vedtak $vedtakId med klageId ${it.klageId}")
-        }
+    override suspend fun getDraft(klageId: UUID, digisosId: UUID): Pair<KlageMetadata, Klage>? {
+        verifiserEierskapForKlageId(klageId, digisosId)
 
-        klageService.hentKlageForVedtak(digisosId, vedtakId)?.let {
-            throw KlageFinnesAlleredeException("Det finnes allerede en innsend klage for vedtak $vedtakId med klageId ${it.klageId}")
-        }
-    }
-
-    suspend fun getDraft(klageId: UUID): Pair<KlageMetadata, Klage>? =
-        runQuery {
+        return runQuery {
             val metadata = klageRepository.getMetadata(klageId)
             val klage = klageRepository.getKlage(klageId)
 
@@ -63,40 +68,80 @@ class KlageDraftService(
                 null
             }
         }
+    }
 
-    suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> =
-        runQuery {
+    override suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> {
+        verifiserEierskapForDigisosId(digisosId)
+
+        return runQuery {
             klageRepository
                 .hentMetadataForDigisosId(digisosId)
                 .filter { it.status == KlageStatus.OPPRETTET || it.status == KlageStatus.INNSENDING_FEILET }
         }
+    }
 
-    suspend fun updateDraft(
+    override suspend fun updateDraft(
         klageId: UUID,
+        digisosId: UUID,
         begrunnelse: String,
-    ) = runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
-
-    suspend fun deleteDraft(klageId: UUID) {
-        // TODO UploadClient?
-
-        klageRepository.delete(klageId)
+    ) {
+        verifiserEierskapForKlageId(klageId, digisosId)
+        runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
     }
 
-    suspend fun deleteKlage(klageId: UUID) {
-        klageRepository.deleteKlage(klageId)
+    override suspend fun deleteDraft(klageId: UUID, digisosId: UUID) {
+        verifiserEierskapForKlageId(klageId, digisosId)
+        runQuery { klageRepository.delete(klageId) }
     }
 
-    suspend fun setStatusSendt(klageId: UUID) =
-        runQuery {
-            klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis())
-        }
+    override suspend fun deleteBegrunnelse(klageId: UUID) {
+        runQuery { klageRepository.deleteKlage(klageId) }
+    }
 
-    suspend fun setStatusFeilet(klageId: UUID) =
+    override suspend fun setStatusMottatt(klageId: UUID) {
+        runQuery { klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL) }
+    }
+
+    override suspend fun setStatusSendt(klageId: UUID, digisosId: UUID) {
+        verifiserEierskapForKlageId(klageId, digisosId)
+        runQuery { klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis()) }
+    }
+
+    override suspend fun setStatusFeilet(klageId: UUID, digisosId: UUID) {
+        verifiserEierskapForKlageId(klageId, digisosId)
         runQuery {
             klageRepository.updateStatus(klageId, KlageStatus.INNSENDING_FEILET)
         }
+    }
 
-    // TODO MDC context?
+    private suspend fun validerVedtakHarIngenKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ) {
+        getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }?.let {
+            throw KlageFinnesAlleredeException("Det finnes allerede et klageutkast for vedtak $vedtakId med klageId ${it.klageId}")
+        }
+    }
+
+    private suspend fun verifiserEierskapForKlageId(klageId: UUID, digisosId: UUID) {
+        klageRepository.getMetadata(klageId)
+            ?.also {
+                if (it.digisosId != digisosId) error("Klage med klageId=$klageId tilhører ikke digisosId=$digisosId")
+                if (it.personId != personId()) {
+                    throw IllegalAccessException("Bruker har ikke tilgang til klage med klageId=$klageId")
+                }
+            } ?: error("Fant ikke klage med klageId=$klageId")
+    }
+
+    private suspend fun verifiserEierskapForDigisosId(digisosId: UUID) {
+        klageRepository.hentMetadataForDigisosId(digisosId)
+            .also {
+                if(it.any { metadata -> metadata.personId != personId() }) {
+                    throw IllegalAccessException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
+                }
+            }
+    }
+
     private suspend fun <T> runInTransaction(block: () -> T): T =
         withContext(Dispatchers.IO) {
             transactionTemplate.execute { block.invoke() } ?: error("Transaksjon feilet")

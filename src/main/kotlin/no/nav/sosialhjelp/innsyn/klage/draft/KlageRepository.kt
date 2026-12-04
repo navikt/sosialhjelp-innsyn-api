@@ -13,6 +13,7 @@ class KlageRepository(
     fun createKlageMetadata(
         digisosId: UUID,
         vedtakId: UUID,
+        personId: String,
     ): UUID {
         val klageId = UUID.randomUUID()
         val created = TimestampUtil.nowWithMillis()
@@ -21,14 +22,15 @@ class KlageRepository(
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, opprettet, status)
-                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :opprettet, :status)
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, opprettet, status)
+                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :opprettet, :status)
                 """.trimIndent(),
             ).params(
                 mapOf(
                     "klageId" to klageId,
                     "digisosId" to digisosId,
                     "vedtakFilreferanseId" to vedtakId,
+                    "personId" to personId,
                     "opprettet" to created,
                     "status" to status.name,
                 ),
@@ -114,7 +116,6 @@ class KlageRepository(
                 .params(mapOf("klageId" to klageId, "status" to KlageStatus.SENDT.name, "sendt" to sendt))
                 .update()
         check(oppdatert == 1) { "Fant ikke klage som skulle markeres sendt" }
-        slettBegrunnelse(klageId)
     }
 
     fun getMetadata(klageId: UUID): KlageMetadata? =

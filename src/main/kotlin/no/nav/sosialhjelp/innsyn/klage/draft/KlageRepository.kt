@@ -99,7 +99,9 @@ class KlageRepository(
     fun updateStatus(
         klageId: UUID,
         status: KlageStatus,
+        forventedeStatuser: List<KlageStatus>,
     ) {
+        require(forventedeStatuser.isNotEmpty()) { "Listen over forventede statuser kan ikke være tom" }
         val oppdatert =
             jdbcClient
                 .sql(
@@ -107,14 +109,16 @@ class KlageRepository(
                     UPDATE klage_metadata
                     SET status = :status
                     WHERE klage_id = :klageId
+                    AND status IN (:forventedeStatuser)
                     """.trimIndent(),
                 ).params(
                     mapOf(
                         "klageId" to klageId,
                         "status" to status.name,
+                        "forventedeStatuser" to forventedeStatuser.map { it.name },
                     ),
                 ).update()
-        check(oppdatert == 1) { "Fant ikke klage som skulle få status $status" }
+        check(oppdatert == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle få status $status" }
     }
 
     fun markAsSent(

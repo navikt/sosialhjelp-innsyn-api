@@ -163,7 +163,7 @@ internal class KlageDraftServiceEierskapTest {
             assertThrows<TilgangskontrollException> { service.setStatusFeilet(klageId, digisosId) }
 
             verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
-            verify(exactly = 0) { klageRepository.updateStatus(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateStatus(any(), any(), any()) }
         }
 
     @Test
@@ -217,7 +217,40 @@ internal class KlageDraftServiceEierskapTest {
             verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
             verify(exactly = 0) { klageRepository.delete(any()) }
             verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
-            verify(exactly = 0) { klageRepository.updateStatus(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateStatus(any(), any(), any()) }
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `feilet innsending oppdateres bare fra forventede utkaststatuser`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status)
+
+            service.setStatusFeilet(klageId, digisosId)
+
+            verify(exactly = 1) {
+                klageRepository.updateStatus(
+                    klageId,
+                    KlageStatus.INNSENDING_FEILET,
+                    listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+                )
+            }
+        }
+
+    @Test
+    fun `statuskonflikt ved oppdatering til feilet videreformidles`() =
+        runTest {
+            val feil = IllegalStateException("Status er endret")
+            every {
+                klageRepository.updateStatus(
+                    klageId,
+                    KlageStatus.INNSENDING_FEILET,
+                    listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+                )
+            } throws feil
+
+            assertThat(assertThrows<IllegalStateException> { service.setStatusFeilet(klageId, digisosId) })
+                .hasMessage(feil.message)
         }
 
     @ParameterizedTest

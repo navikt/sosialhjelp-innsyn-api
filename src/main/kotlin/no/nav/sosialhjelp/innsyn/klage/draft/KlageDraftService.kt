@@ -10,6 +10,8 @@ import no.nav.sosialhjelp.innsyn.klage.KLAGEFRIST_UKER
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.INNSENDING_FEILET
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.OPPRETTET
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalTime
@@ -87,7 +89,7 @@ class KlageDraftServiceImpl(
         val utkast = verifiserEierskapForKlageId(klageId, digisosId)
         verifiserKlageStatus(
             klageId,
-            listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+            listOf(OPPRETTET, INNSENDING_FEILET),
         )
         return utkast
     }
@@ -98,7 +100,7 @@ class KlageDraftServiceImpl(
 
         return runQuery {
             klageRepository
-                .hentMetadataForDigisosId(digisosId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+                .hentMetadataForDigisosId(digisosId, listOf(OPPRETTET, INNSENDING_FEILET))
                 .onEach { metadata ->
                     val klage = checkNotNull(klageRepository.getKlage(metadata.klageId)) { "Aktiv klage mangler klageinnhold" }
                     if (klage.personId != brukerId) {
@@ -114,7 +116,7 @@ class KlageDraftServiceImpl(
         begrunnelse: String,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
         runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
     }
 
@@ -123,7 +125,7 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
         runQuery { klageRepository.delete(klageId) }
     }
 
@@ -132,7 +134,7 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
         runQuery { klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis()) }
     }
 
@@ -141,9 +143,9 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
         runQuery {
-            klageRepository.updateStatus(klageId, KlageStatus.INNSENDING_FEILET)
+            klageRepository.updateStatus(klageId, INNSENDING_FEILET, listOf(OPPRETTET, INNSENDING_FEILET))
         }
     }
 
@@ -173,12 +175,12 @@ class KlageDraftServiceImpl(
         }
     }
 
-    private fun verifiserEierskapForDigisosId(
+    private suspend fun verifiserEierskapForDigisosId(
         digisosId: UUID,
         personId: String,
     ) {
-        val metadatas = klageRepository.hentMetadataForDigisosId(digisosId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
-        val klageIdToKlageMap = klageRepository.getKlager(metadatas.map { it.klageId }).associateBy { it.id }
+        val metadatas = runQuery { klageRepository.hentMetadataForDigisosId(digisosId, listOf(OPPRETTET, INNSENDING_FEILET)) }
+        val klageIdToKlageMap = runQuery { klageRepository.getKlager(metadatas.map { it.klageId }).associateBy { it.id } }
 
         metadatas.forEach { metadata ->
             val klage = checkNotNull(klageIdToKlageMap[metadata.klageId]) { "Aktiv klage mangler klageinnhold" }

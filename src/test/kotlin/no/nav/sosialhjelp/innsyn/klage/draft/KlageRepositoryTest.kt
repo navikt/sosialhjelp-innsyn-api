@@ -194,7 +194,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         val annenMetadata = klageRepository.getMetadata(annenKlageId)
 
-        klageRepository.updateStatus(klageId, status)
+        klageRepository.updateStatus(klageId, status, listOf(metadata.status))
 
         val oppdatert = requireNotNull(klageRepository.getMetadata(klageId))
         assertThat(oppdatert).isEqualTo(metadata.copy(status = status))
@@ -258,13 +258,47 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         val annenMetadata = klageRepository.getMetadata(annenKlageId)
 
-        klageRepository.updateStatus(klageId, status)
-        klageRepository.updateStatus(klageId, status)
+        klageRepository.updateStatus(klageId, status, listOf(KlageStatus.SENDT, status))
+        klageRepository.updateStatus(klageId, status, listOf(KlageStatus.SENDT, status))
 
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = status))
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
         assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Uenig i vedtaket"))
         assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+    }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"], mode = EnumSource.Mode.EXCLUDE)
+    fun `utdatert statuskontroll kan ikke overskrive sendt eller avsluttet klage med feilet`(status: KlageStatus) {
+        val metadata = nyMetadata()
+        lagreMetadata(metadata)
+        lagreBegrunnelse(metadata.klageId)
+        val forventedeStatuser = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
+        assertThat(klageRepository.getMetadata(metadata.klageId)?.status).isIn(forventedeStatuser)
+        val sendt = TimestampUtil.nowWithMillis()
+        klageRepository.markAsSent(metadata.klageId, sendt)
+        if (status != KlageStatus.SENDT) {
+            klageRepository.updateStatus(metadata.klageId, status, listOf(KlageStatus.SENDT))
+        }
+
+        assertThrows<IllegalStateException> {
+            klageRepository.updateStatus(metadata.klageId, KlageStatus.INNSENDING_FEILET, forventedeStatuser)
+        }
+
+        assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata.copy(status = status, sendt = sendt))
+        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+    }
+
+    @Test
+    fun `statusoppdatering krever minst en forventet status`() {
+        val metadata = nyMetadata()
+        lagreMetadata(metadata)
+
+        assertThrows<IllegalArgumentException> {
+            klageRepository.updateStatus(metadata.klageId, KlageStatus.INNSENDING_FEILET, emptyList())
+        }
+
+        assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata)
     }
 
     @Test

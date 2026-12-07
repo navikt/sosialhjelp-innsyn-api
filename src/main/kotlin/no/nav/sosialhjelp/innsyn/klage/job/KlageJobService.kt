@@ -47,7 +47,7 @@ class KlageJobServiceImpl(
     ) {
         require(status.erAvsluttet) { "Klage kan bare avsluttes med status MOTTATT_FSL eller MANUELT_KVITTERT_UT" }
         runInTransaction {
-            klageRepository.updateStatus(klageId, status)
+            klageRepository.updateStatus(klageId, status, listOf(KlageStatus.SENDT, status))
             klageRepository.deleteKlage(klageId)
         }
     }

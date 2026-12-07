@@ -137,9 +137,18 @@ class HendelseFoldService(
             }
         }.onFailure {
             when (it) {
-                is VedleggFetchFailure -> recordFetchFailure(digisosSak, it.cause ?: it)
-                is VedleggFetchTimeout -> recordFetchTimeout(digisosSak)
-                is CancellationException -> throw it
+                is VedleggFetchFailure -> {
+                    recordFetchFailure(digisosSak, it.cause ?: it)
+                }
+
+                is VedleggFetchTimeout -> {
+                    recordFetchTimeout(digisosSak)
+                }
+
+                is CancellationException -> {
+                    throw it
+                }
+
                 else -> {
                     meterRegistry.counter("hendelser_fold_total", "result", "error").increment()
                     log.warn("Hendelser fold failed fiksDigisosId={} errorType={}", digisosSak.fiksDigisosId, it::class.simpleName)

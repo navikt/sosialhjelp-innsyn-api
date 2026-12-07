@@ -62,21 +62,25 @@ fun InternalDigisosSoker.apply(hendelse: JsonSaksStatus) {
         )
         val hendelsestype: HendelseTekstType? =
             when (status) {
-                SaksStatus.UNDER_BEHANDLING ->
+                SaksStatus.UNDER_BEHANDLING -> {
                     if (hendelse.tittel != null) {
                         HendelseTekstType.SAK_UNDER_BEHANDLING_MED_TITTEL
                     } else {
                         HendelseTekstType.SAK_UNDER_BEHANDLING_UTEN_TITTEL
                     }
+                }
 
-                SaksStatus.BEHANDLES_IKKE, SaksStatus.IKKE_INNSYN ->
+                SaksStatus.BEHANDLES_IKKE, SaksStatus.IKKE_INNSYN -> {
                     if (hendelse.tittel != null) {
                         HendelseTekstType.SAK_KAN_IKKE_VISE_STATUS_MED_TITTEL
                     } else {
                         HendelseTekstType.SAK_KAN_IKKE_VISE_STATUS_UTEN_TITTEL
                     }
+                }
 
-                else -> null
+                else -> {
+                    null
+                }
             }
         if (hendelsestype != null) {
             historikk.add(

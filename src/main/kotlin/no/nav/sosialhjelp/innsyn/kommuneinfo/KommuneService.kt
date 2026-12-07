@@ -62,22 +62,29 @@ class KommuneService(
         // TODO Hva er business-logikken her?
 
         when {
-            !kommuneInfo.kanMottaSoknader ->
+            !kommuneInfo.kanMottaSoknader -> {
                 throw MottakUtilgjengeligException(
                     "Kan ikke motta",
                     kanMottaSoknader = false,
                     harMidlertidigDeaktivertMottak = kommuneInfo.harMidlertidigDeaktivertMottak,
                 )
-            kommuneInfo.harMidlertidigDeaktivertMottak ->
+            }
+
+            kommuneInfo.harMidlertidigDeaktivertMottak -> {
                 throw MottakUtilgjengeligException(
                     "Midlertidig deaktivert mottak",
                     kanMottaSoknader = true,
                     harMidlertidigDeaktivertMottak = true,
                 )
-            !kommuneInfo.kanOppdatereStatus ->
+            }
+
+            !kommuneInfo.kanOppdatereStatus -> {
                 error("Innsyn er deaktivert for kommune tilknyttet digisosId: $fiksDigisosId")
-            kommuneInfo.harMidlertidigDeaktivertOppdateringer ->
+            }
+
+            kommuneInfo.harMidlertidigDeaktivertOppdateringer -> {
                 error("Innsyn er midlertidig deaktivert for kommune tilknyttet digisosId: $fiksDigisosId")
+            }
         }
     }
 

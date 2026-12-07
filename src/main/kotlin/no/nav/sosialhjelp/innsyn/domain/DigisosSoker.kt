@@ -112,6 +112,7 @@ sealed class Oppgavehendelse {
         when (status) {
             // OPPFYLT og IKKE_OPPFYLT er ugyldiggjort som statuser på vilkår
             Oppgavestatus.OPPFYLT, Oppgavestatus.IKKE_OPPFYLT -> Oppgavestatus.RELEVANT
+
             else -> status
         }
 

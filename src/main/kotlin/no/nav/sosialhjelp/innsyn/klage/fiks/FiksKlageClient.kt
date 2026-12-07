@@ -32,6 +32,8 @@ interface FiksKlageClient {
         antallDager: Int,
         sporingsId: String,
     ): List<KlageForsendelseStatus>
+
+    suspend fun hentStatusForKlageIds(klageIds: List<UUID>): List<KlageForsendelseStatus>
 }
 
 @Component
@@ -105,6 +107,10 @@ class FiksKlageClientImpl(
             .awaitSingleOrNull()
             ?.statusListe
             ?: emptyList()
+
+    override suspend fun hentStatusForKlageIds(klageIds: List<UUID>): List<KlageForsendelseStatus> {
+        TODO("Not yet implemented")
+    }
 
     private suspend fun doHentKlager(uri: String): List<FiksKlageDto> =
         fiksWebClient

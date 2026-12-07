@@ -253,6 +253,33 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(klageRepository.deleteKlage(klageId)).isFalse()
     }
 
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class)
+    @Transactional
+    fun `sletter bare mottatt eller manuelt kvittert metadata eldre enn datogrensen`(status: KlageStatus) {
+        val dato = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
+        val metadata =
+            listOf(dato.minusNanos(1_000_000), dato, dato.plusNanos(1_000_000)).map { opprettet ->
+                nyMetadata(opprettet = opprettet).copy(status = status, sendt = opprettet)
+            }
+        metadata.forEach {
+            lagreMetadata(it)
+            lagreBegrunnelse(it.klageId)
+        }
+
+        klageRepository.slettMetadataMottattEldreEnn(dato)
+
+        metadata.forEach {
+            if (it.opprettet < dato && status in listOf(KlageStatus.MOTTATT_FSL, KlageStatus.MANUELT_KVITTERT_UT)) {
+                assertThat(klageRepository.getMetadata(it.klageId)).isNull()
+                assertThat(klageRepository.getKlage(it.klageId)).isNull()
+            } else {
+                assertThat(klageRepository.getMetadata(it.klageId)).isEqualTo(it)
+                assertThat(klageRepository.getKlage(it.klageId)).isEqualTo(Klage(it.klageId, "Uenig i vedtaket"))
+            }
+        }
+    }
+
     @Test
     fun `henter null for ukjent klage`() {
         assertThat(klageRepository.getMetadata(UUID.randomUUID())).isNull()

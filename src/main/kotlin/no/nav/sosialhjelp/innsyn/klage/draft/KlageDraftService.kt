@@ -11,6 +11,7 @@ import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDateTime
 import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
 
@@ -49,20 +50,13 @@ interface KlageDraftService {
     )
 }
 
-interface KlageJobService {
-    suspend fun deleteBegrunnelse(klageId: UUID)
-
-    suspend fun setStatusMottatt(klageId: UUID)
-}
-
 @Service
 class KlageDraftServiceImpl(
     private val fiksService: FiksService,
     private val eventService: EventService,
     private val klageRepository: KlageRepository,
     private val transactionTemplate: TransactionTemplate,
-) : KlageDraftService,
-    KlageJobService {
+) : KlageDraftService {
     override suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
@@ -89,6 +83,10 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ): Pair<KlageMetadata, Klage>? {
         verifiserEierskapForKlageId(klageId, digisosId)
+        verifiserKlageStatus(
+            klageId,
+            listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+        )
 
         return runQuery {
             val metadata = klageRepository.getMetadata(klageId)
@@ -118,6 +116,7 @@ class KlageDraftServiceImpl(
         begrunnelse: String,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
+        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
         runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
     }
 
@@ -126,15 +125,8 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
+        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
         runQuery { klageRepository.delete(klageId) }
-    }
-
-    override suspend fun deleteBegrunnelse(klageId: UUID) {
-        runQuery { klageRepository.deleteKlage(klageId) }
-    }
-
-    override suspend fun setStatusMottatt(klageId: UUID) {
-        runQuery { klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL) }
     }
 
     override suspend fun setStatusSendt(
@@ -142,6 +134,7 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
+        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
         runQuery { klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis()) }
     }
 
@@ -150,6 +143,7 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
+        verifiserKlageStatus(klageId, listOf(KlageStatus.OPPRETTET))
         runQuery {
             klageRepository.updateStatus(klageId, KlageStatus.INNSENDING_FEILET)
         }
@@ -175,6 +169,21 @@ class KlageDraftServiceImpl(
                 if (it.digisosId != digisosId) throw NotFoundException("Fant ikke klage med klageId=$klageId")
                 if (it.personId != personId()) {
                     throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=$klageId")
+                }
+            } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
+    }
+
+    private fun verifiserKlageStatus(
+        klageId: UUID,
+        forventedeStatuser: List<KlageStatus>,
+    ) {
+        klageRepository
+            .getMetadata(klageId)
+            ?.also { metadata ->
+                forventedeStatuser.forEach { status ->
+                    if (metadata.status != status) {
+                        throw IllegalStateException("Klage (klageId=$klageId) har status $${metadata.status}. Forventet status $status")
+                    }
                 }
             } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
     }

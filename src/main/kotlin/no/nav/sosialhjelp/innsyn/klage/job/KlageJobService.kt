@@ -1,0 +1,42 @@
+package no.nav.sosialhjelp.innsyn.klage.job
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
+import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDateTime
+import java.util.UUID
+
+interface KlageJobService {
+    suspend fun hentKlagerStatusSendt(): List<UUID>
+
+    suspend fun setStatusMottatt(klageId: UUID)
+
+    suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int
+}
+
+@Service
+class KlageJobServiceImpl(
+    private val transactionTemplate: TransactionTemplate,
+    private val klageRepository: KlageRepository,
+) : KlageJobService {
+    override suspend fun hentKlagerStatusSendt(): List<UUID> = runQuery { klageRepository.hentKlagerSendt() }
+
+    override suspend fun setStatusMottatt(klageId: UUID) {
+        runInTransaction {
+            klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL)
+            klageRepository.deleteKlage(klageId)
+        }
+    }
+
+    override suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int = runQuery { klageRepository.slettMetadataMottattEldreEnn(dato) }
+
+    private suspend fun <T> runInTransaction(block: () -> T): T =
+        withContext(Dispatchers.IO) {
+            transactionTemplate.execute { block.invoke() } ?: error("Transaksjon feilet")
+        }
+
+    private suspend fun <T> runQuery(block: () -> T): T = withContext(Dispatchers.IO) { block.invoke() }
+}

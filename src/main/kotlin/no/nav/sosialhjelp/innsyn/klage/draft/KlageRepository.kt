@@ -160,4 +160,18 @@ class KlageRepository(
             .sql("DELETE FROM klage WHERE id = :klageId")
             .param("klageId", klageId)
             .update() > 0
+
+    fun hentKlagerSendt(): List<UUID> =
+        jdbcClient
+            .sql("SELECT klage_id FROM klage_metadata WHERE status = :status")
+            .param("status", KlageStatus.SENDT.name)
+            .query { rs, _ -> rs.getObject("klage_id", UUID::class.java) }
+            .list()
+
+    fun slettMetadataMottattEldreEnn(dato: LocalDateTime): Int =
+        jdbcClient
+            .sql("DELETE FROM klage_metadata WHERE status IN (:statuser) AND opprettet < :dato")
+            .param("statuser", listOf(KlageStatus.MOTTATT_FSL.name, KlageStatus.MANUELT_KVITTERT_UT.name))
+            .param("dato", dato)
+            .update()
 }

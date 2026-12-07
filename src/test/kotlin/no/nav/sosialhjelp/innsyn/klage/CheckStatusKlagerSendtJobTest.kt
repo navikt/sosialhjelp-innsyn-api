@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import no.nav.sosialhjelp.innsyn.app.LeaderElection
 import no.nav.sosialhjelp.innsyn.klage.fiks.FiksKlageClient
 import no.nav.sosialhjelp.innsyn.klage.fiks.KlageForsendelseStatus
+import no.nav.sosialhjelp.innsyn.klage.job.CheckStatusKlagerSendtJob
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach

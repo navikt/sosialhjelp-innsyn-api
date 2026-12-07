@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
 import java.util.UUID
@@ -35,7 +37,6 @@ internal class KlageDraftServiceEierskapTest {
             klageId,
             digisosId,
             UUID.randomUUID(),
-            PERSON_ID,
             "1234",
             LocalDateTime.of(2026, 1, 30, 23, 59, 59),
             LocalDateTime.of(2026, 1, 2, 3, 4, 5),
@@ -49,7 +50,7 @@ internal class KlageDraftServiceEierskapTest {
         mockkObject(TokenUtils)
         coEvery { TokenUtils.getUserIdFromToken() } returns PERSON_ID
         every { klageRepository.getMetadata(klageId) } returns metadata
-        every { klageRepository.getKlage(klageId) } returns Klage(klageId, "Begrunnelse")
+        every { klageRepository.getKlage(klageId) } returns Klage(klageId, PERSON_ID, "Begrunnelse")
         every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(metadata)
     }
 
@@ -87,7 +88,7 @@ internal class KlageDraftServiceEierskapTest {
 
             assertThrows<TilgangskontrollException> { service.getDraft(klageId, digisosId) }
 
-            verify(exactly = 0) { klageRepository.getKlage(any()) }
+            verify(exactly = 1) { klageRepository.getKlage(klageId) }
         }
 
     @Test
@@ -182,6 +183,57 @@ internal class KlageDraftServiceEierskapTest {
             every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(metadata, sendt)
 
             assertThat(service.getOpenDrafts(digisosId)).containsExactly(metadata)
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"])
+    fun `avsluttet klage uten klagerad blokkerer ikke egne utkast`(status: KlageStatus) =
+        runTest {
+            val avsluttet =
+                metadata.copy(klageId = UUID.randomUUID(), status = status, sendt = metadata.opprettet.plusMinutes(1))
+            every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(avsluttet, metadata)
+            every { klageRepository.getKlage(avsluttet.klageId) } returns null
+
+            assertThat(service.getOpenDrafts(digisosId)).containsExactly(metadata)
+
+            verify(exactly = 0) { klageRepository.getKlage(avsluttet.klageId) }
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `manglende klagerad for aktiv klage gir feil`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status)
+            every { klageRepository.hentMetadataForDigisosId(digisosId) } returns listOf(metadata.copy(status = status))
+            every { klageRepository.getKlage(klageId) } returns null
+
+            assertThrows<IllegalStateException> { service.getDraft(klageId, digisosId) }
+            assertThrows<IllegalStateException> { service.getOpenDrafts(digisosId) }
+            assertThrows<IllegalStateException> { service.updateDraft(klageId, digisosId, "Tekst") }
+            assertThrows<IllegalStateException> { service.deleteDraft(klageId, digisosId) }
+            assertThrows<IllegalStateException> { service.setStatusSendt(klageId, digisosId) }
+            assertThrows<IllegalStateException> { service.setStatusFeilet(klageId, digisosId) }
+
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+            verify(exactly = 0) { klageRepository.delete(any()) }
+            verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateStatus(any(), any()) }
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"])
+    fun `avsluttet klage kan ikke brukes som utkast`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status, sendt = metadata.opprettet)
+            every { klageRepository.getKlage(klageId) } returns null
+
+            assertThrows<IllegalStateException> { service.getDraft(klageId, digisosId) }
+            assertThrows<IllegalStateException> { service.updateDraft(klageId, digisosId, "Tekst") }
+            assertThrows<IllegalStateException> { service.deleteDraft(klageId, digisosId) }
+
+            verify(exactly = 0) { klageRepository.getKlage(any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+            verify(exactly = 0) { klageRepository.delete(any()) }
         }
 
     private companion object {

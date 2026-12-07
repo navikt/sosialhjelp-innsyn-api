@@ -13,7 +13,6 @@ class KlageRepository(
     fun createKlageMetadata(
         digisosId: UUID,
         vedtakId: UUID,
-        personId: String,
         kommunenummer: String,
         digitalKlagefrist: LocalDateTime,
     ): UUID {
@@ -24,15 +23,14 @@ class KlageRepository(
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, digital_klagefrist, opprettet, status)
-                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :kommunenummer, :digitalKlagefrist, :opprettet, :status)
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, kommunenummer, digital_klagefrist, opprettet, status)
+                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :kommunenummer, :digitalKlagefrist, :opprettet, :status)
                 """.trimIndent(),
             ).params(
                 mapOf(
                     "klageId" to klageId,
                     "digisosId" to digisosId,
                     "vedtakFilreferanseId" to vedtakId,
-                    "personId" to personId,
                     "kommunenummer" to kommunenummer,
                     "digitalKlagefrist" to digitalKlagefrist,
                     "opprettet" to created,
@@ -43,19 +41,26 @@ class KlageRepository(
         return klageId
     }
 
-    fun createKlage(klageId: UUID) {
+    fun createKlage(
+        klageId: UUID,
+        personId: String,
+    ) {
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage (id, begrunnelse)
-                VALUES (:klageId, :begrunnelse)
+                INSERT INTO klage (id, person_id, begrunnelse)
+                SELECT klage_id, :personId, :begrunnelse FROM klage_metadata
+                WHERE klage_id = :klageId AND status = :status
                 """.trimIndent(),
             ).params(
                 mapOf(
                     "klageId" to klageId,
+                    "personId" to personId,
                     "begrunnelse" to null,
+                    "status" to KlageStatus.OPPRETTET.name,
                 ),
             ).update()
+            .also { check(it == 1) { "Klage kan bare opprettes når metadata har status OPPRETTET" } }
     }
 
     fun updateKlage(
@@ -95,19 +100,21 @@ class KlageRepository(
         klageId: UUID,
         status: KlageStatus,
     ) {
-        jdbcClient
-            .sql(
-                """
-                UPDATE klage_metadata
-                SET status = :status
-                WHERE klage_id = :klageId
-                """.trimIndent(),
-            ).params(
-                mapOf(
-                    "klageId" to klageId,
-                    "status" to status.name,
-                ),
-            ).update()
+        val oppdatert =
+            jdbcClient
+                .sql(
+                    """
+                    UPDATE klage_metadata
+                    SET status = :status
+                    WHERE klage_id = :klageId
+                    """.trimIndent(),
+                ).params(
+                    mapOf(
+                        "klageId" to klageId,
+                        "status" to status.name,
+                    ),
+                ).update()
+        check(oppdatert == 1) { "Fant ikke klage som skulle få status $status" }
     }
 
     fun markAsSent(

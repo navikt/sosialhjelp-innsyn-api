@@ -74,8 +74,8 @@ class KlageDraftServiceImpl(
         val personId = personId()
 
         return runInTransaction {
-            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId, digisosSak.kommunenummer, digitalKlagefrist)
-            klageRepository.createKlage(klageId)
+            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, digisosSak.kommunenummer, digitalKlagefrist)
+            klageRepository.createKlage(klageId, personId)
             klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
         }
     }
@@ -84,31 +84,29 @@ class KlageDraftServiceImpl(
         klageId: UUID,
         digisosId: UUID,
     ): Pair<KlageMetadata, Klage>? {
-        verifiserEierskapForKlageId(klageId, digisosId)
+        val utkast = verifiserEierskapForKlageId(klageId, digisosId)
         verifiserKlageStatus(
             klageId,
             listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
         )
 
-        return runQuery {
-            val metadata = klageRepository.getMetadata(klageId)
-            val klage = klageRepository.getKlage(klageId)
-
-            if (metadata != null && klage != null) {
-                Pair(metadata, klage)
-            } else {
-                null
-            }
-        }
+        return utkast
     }
 
     override suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> {
-        verifiserEierskapForDigisosId(digisosId)
+        fiksService.getSoknad(digisosId.toString())
+        val brukerId = personId()
 
         return runQuery {
             klageRepository
                 .hentMetadataForDigisosId(digisosId)
                 .filter { it.status == KlageStatus.OPPRETTET || it.status == KlageStatus.INNSENDING_FEILET }
+                .onEach { metadata ->
+                    val klage = checkNotNull(klageRepository.getKlage(metadata.klageId)) { "Aktiv klage mangler klageinnhold" }
+                    if (klage.personId != brukerId) {
+                        throw TilgangskontrollException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
+                    }
+                }
         }
     }
 
@@ -163,15 +161,19 @@ class KlageDraftServiceImpl(
     private suspend fun verifiserEierskapForKlageId(
         klageId: UUID,
         digisosId: UUID,
-    ) {
-        klageRepository
-            .getMetadata(klageId)
-            ?.also {
-                if (it.digisosId != digisosId) throw NotFoundException("Klage med klageId=$klageId finnes ikke for digisosId=$digisosId")
-                if (it.personId != personId()) {
-                    throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=$klageId")
-                }
-            } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
+    ): Pair<KlageMetadata, Klage> {
+        fiksService.getSoknad(digisosId.toString())
+        val brukerId = personId()
+        return runQuery {
+            val metadata = klageRepository.getMetadata(klageId) ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
+            if (metadata.digisosId != digisosId) throw NotFoundException("Klage med klageId=$klageId finnes ikke for digisosId=$digisosId")
+            check(!metadata.status.erAvsluttet) { "Klagen er avsluttet" }
+            val klage = checkNotNull(klageRepository.getKlage(klageId)) { "Aktiv klage mangler klageinnhold" }
+            if (klage.personId != brukerId) {
+                throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=$klageId")
+            }
+            metadata to klage
+        }
     }
 
     private fun verifiserKlageStatus(
@@ -185,17 +187,6 @@ class KlageDraftServiceImpl(
                     "Klage (klageId=$klageId) har status ${metadata.status}. Forventet status $forventedeStatuser"
                 }
             } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
-    }
-
-    private suspend fun verifiserEierskapForDigisosId(digisosId: UUID) {
-        fiksService.getSoknad(digisosId.toString())
-        klageRepository
-            .hentMetadataForDigisosId(digisosId)
-            .also {
-                if (it.any { metadata -> metadata.personId != personId() }) {
-                    throw TilgangskontrollException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
-                }
-            }
     }
 
     private suspend fun <T> runInTransaction(block: () -> T): T =

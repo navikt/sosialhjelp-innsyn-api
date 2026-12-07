@@ -3,12 +3,10 @@ package no.nav.sosialhjelp.innsyn.klage.draft
 import java.time.LocalDateTime
 import java.util.UUID
 
-// TODO Slett også personId i tillegg
 data class KlageMetadata(
     val klageId: UUID,
     val digisosId: UUID,
     val vedtakFilreferanseId: UUID,
-    val personId: String,
     val kommunenummer: String,
     val digitalKlagefrist: LocalDateTime,
     val opprettet: LocalDateTime,
@@ -16,14 +14,15 @@ data class KlageMetadata(
     val status: KlageStatus,
 ) {
     init {
-        if (status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL) {
-            requireNotNull(sendt) { "sendt må være satt når status er $status" }
+        if (status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL || status == KlageStatus.MANUELT_KVITTERT_UT) {
+            requireNotNull(sendt) { "Sendt-tidspunkt må være satt når status er $status" }
         }
     }
 }
 
 data class Klage(
     val id: UUID,
+    val personId: String,
     val begrunnelse: String?,
 )
 
@@ -33,4 +32,8 @@ enum class KlageStatus {
     SENDT,
     MOTTATT_FSL,
     MANUELT_KVITTERT_UT,
+    ;
+
+    val erAvsluttet: Boolean
+        get() = this == MOTTATT_FSL || this == MANUELT_KVITTERT_UT
 }

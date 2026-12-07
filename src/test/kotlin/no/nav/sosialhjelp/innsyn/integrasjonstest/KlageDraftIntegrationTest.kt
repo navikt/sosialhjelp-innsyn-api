@@ -5,8 +5,11 @@ import io.getunleash.FakeUnleash
 import io.getunleash.Unleash
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.just
 import io.mockk.runs
+import io.mockk.spyk
+import kotlinx.coroutines.test.runTest
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedleggSpesifikasjon
 import no.nav.sosialhjelp.api.fiks.KommuneInfo
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
@@ -24,8 +27,11 @@ import no.nav.sosialhjelp.innsyn.klage.OpprettetKlageDto
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
 import no.nav.sosialhjelp.innsyn.klage.fiks.FiksKlageClient
+import no.nav.sosialhjelp.innsyn.klage.job.KlageJobService
+import no.nav.sosialhjelp.innsyn.klage.job.KlageJobServiceImpl
 import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneInfoClient
 import no.nav.sosialhjelp.innsyn.pdl.PdlClient
 import no.nav.sosialhjelp.innsyn.upload.UploadClient
@@ -33,10 +39,14 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.test.web.reactive.server.expectBody
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -48,6 +58,15 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
 
     @Autowired
     private lateinit var unleash: Unleash
+
+    @Autowired
+    private lateinit var klageJobService: KlageJobService
+
+    @Autowired
+    private lateinit var klageRepository: KlageRepository
+
+    @Autowired
+    private lateinit var transactionTemplate: TransactionTemplate
 
     @MockkBean
     private lateinit var fiksService: FiksService
@@ -71,6 +90,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     private val vedtakId = UUID.randomUUID()
     private val annetVedtakId = UUID.randomUUID()
     private lateinit var model: InternalDigisosSoker
+    private lateinit var personId: String
 
     @BeforeEach
     fun setUpDraft() {
@@ -126,8 +146,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         val metadata = metadataRows().single { it.klageId == opprettet.klageId }
         val annenMetadata = metadataRows().single { it.klageId == annetUtkast.klageId }
         assertThat(metadataRows()).hasSize(2)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
-        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, null))
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         assertThat(getDraft(opprettet.klageId))
             .isEqualTo(KlageUtkastDto(opprettet.klageId, vedtakId, null, opprettet.opprettet))
         assertThat(metadataRows()).containsExactlyInAnyOrder(metadata, annenMetadata)
@@ -135,16 +155,16 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         updateDraft(opprettet.klageId, "Uenig i vedtaket")
         updateDraft(opprettet.klageId, "a".repeat(2000))
 
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "a".repeat(2000)))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "a".repeat(2000)))
         assertThat(getDraft(opprettet.klageId).begrunnelse).isEqualTo("a".repeat(2000))
         assertThat(metadataRows()).containsExactlyInAnyOrder(metadata, annenMetadata)
-        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
 
         post("/${opprettet.klageId}/slett").expectStatus().isOk
 
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
-        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
     }
 
@@ -163,8 +183,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(sendtMetadata.sendt).isBetween(forInnsending, TimestampUtil.nowWithMillis())
         assertThat(sendtMetadata).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendtMetadata.sendt))
         assertThat(metadataRows()).containsExactlyInAnyOrder(sendtMetadata, annenMetadata)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
-        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Uenig i vedtaket"))
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         coVerify(exactly = 1) { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) }
     }
 
@@ -179,7 +199,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         post("/${opprettet.klageId}/send").expectStatus().is5xxServerError
 
         assertThat(metadataRows()).containsExactly(metadata.copy(status = KlageStatus.INNSENDING_FEILET))
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Uenig i vedtaket"))
         assertThat(getDraft(opprettet.klageId).begrunnelse).isEqualTo("Uenig i vedtaket")
 
         coEvery { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) } just runs
@@ -190,7 +210,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         val sendtMetadata = metadataRows().single()
         assertThat(sendtMetadata.sendt).isBetween(forInnsending, TimestampUtil.nowWithMillis())
         assertThat(sendtMetadata).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendtMetadata.sendt))
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Uenig i vedtaket"))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Uenig i vedtaket"))
         coVerify(exactly = 2) { fiksKlageClient.sendKlage(digisosId, opprettet.klageId, vedtakId, any()) }
     }
 
@@ -209,7 +229,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo("klagefrist_utlopt")
 
         assertThat(metadataRows()).containsExactly(metadata)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
@@ -231,7 +251,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                 .isEqualTo("klage_ikke_tilgjengelig")
 
             assertThat(metadataRows()).containsExactly(metadata)
-            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
             coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
         }
     }
@@ -249,7 +269,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo("klage_mangler_tekst_og_vedlegg")
 
         assertThat(metadataRows()).containsExactly(metadata)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, null))
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
@@ -269,7 +289,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo("klage_for_lang_tekst")
 
         assertThat(metadataRows()).containsExactly(metadata)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
     }
 
     @Test
@@ -294,7 +314,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo("klage_ikke_tilgjengelig")
 
         assertThat(metadataRows()).containsExactly(metadata)
-        assertThat(klageRowsForSak()).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        assertThat(klageRowsForSak()).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
         assertThat(getDraft(opprettet.klageId).begrunnelse).isEqualTo("Lagret begrunnelse")
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
@@ -335,7 +355,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
 
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
-        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, null))
+        assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
@@ -355,7 +375,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo("klage_ikke_tilgjengelig")
 
         assertThat(metadataRows()).containsExactly(metadata)
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
@@ -376,7 +396,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             post("/${opprettet.klageId}/send").expectStatus().isEqualTo(503)
 
             assertThat(metadataRows()).containsExactly(metadata)
-            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, "Lagret begrunnelse"))
+            assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
             coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
         }
     }
@@ -436,6 +456,70 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .isEqualTo(vedtakId.toString())
     }
 
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"])
+    fun `avsluttet klage mister personId og begrunnelse uten aa blokkere andre utkast`(status: KlageStatus) =
+        runTest {
+            val apent = createDraft()
+            val sendt = createDraft(annetVedtakId)
+            updateDraft(sendt.klageId, "Uenig i vedtaket")
+            post("/${sendt.klageId}/send").expectStatus().isOk
+            val sendtMetadata = metadataRows().single { it.klageId == sendt.klageId }
+
+            if (status == KlageStatus.MOTTATT_FSL) {
+                klageJobService.setStatusMottatt(sendt.klageId)
+            } else {
+                klageJobService.avsluttKlage(sendt.klageId, status)
+            }
+
+            assertThat(metadataRows().single { it.klageId == sendt.klageId })
+                .isEqualTo(sendtMetadata.copy(status = status))
+            assertThat(klageRows(sendt.klageId)).isEmpty()
+            assertThat(getDraft(apent.klageId).klageId).isEqualTo(apent.klageId)
+            doGet("$BASE_PATH/utkast", listOf(digisosId))
+                .expectStatus()
+                .isOk
+                .expectBody()
+                .jsonPath("$.length()")
+                .isEqualTo(1)
+                .jsonPath("$[0].klageId")
+                .isEqualTo(apent.klageId.toString())
+            createDraft(annetVedtakId)
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"])
+    fun `avslutning ruller tilbake statusendring dersom sletting feiler`(status: KlageStatus) =
+        runTest {
+            val opprettet = createDraft()
+            updateDraft(opprettet.klageId, "Uenig i vedtaket")
+            post("/${opprettet.klageId}/send").expectStatus().isOk
+            val metadata = metadataRows().single()
+            val klage = klageRows(opprettet.klageId).single()
+            val repository = spyk(klageRepository)
+            every { repository.deleteKlage(opprettet.klageId) } throws IllegalStateException("Sletting feilet")
+            val service = KlageJobServiceImpl(transactionTemplate, repository)
+
+            assertThrows<IllegalStateException> { service.avsluttKlage(opprettet.klageId, status) }
+
+            assertThat(metadataRows()).containsExactly(metadata)
+            assertThat(klageRows(opprettet.klageId)).containsExactly(klage)
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"], mode = EnumSource.Mode.EXCLUDE)
+    fun `avslutning avviser statuser som ikke er sluttstatuser`(status: KlageStatus) =
+        runTest {
+            val opprettet = createDraft()
+            val metadata = metadataRows().single()
+            val klage = klageRows(opprettet.klageId).single()
+
+            assertThrows<IllegalArgumentException> { klageJobService.avsluttKlage(opprettet.klageId, status) }
+
+            assertThat(metadataRows()).containsExactly(metadata)
+            assertThat(klageRows(opprettet.klageId)).containsExactly(klage)
+        }
+
     private fun createDraft(vedtakId: UUID = this.vedtakId): OpprettetKlageDto {
         val forOpprettelse = TimestampUtil.nowWithMillis()
         val opprettet =
@@ -451,14 +535,19 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(opprettet.vedtakId).isEqualTo(vedtakId)
         assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowWithMillis())
         val lagret = metadataRows().single { it.klageId == opprettet.klageId }
-        assertThat(lagret.personId).isNotBlank()
+        val klage = klageRows(opprettet.klageId).single()
+        assertThat(klage.personId).isNotBlank()
+        if (::personId.isInitialized) {
+            assertThat(klage.personId).isEqualTo(personId)
+        } else {
+            personId = klage.personId
+        }
         assertThat(lagret)
             .isEqualTo(
                 KlageMetadata(
                     opprettet.klageId,
                     digisosId,
                     vedtakId,
-                    lagret.personId,
                     "1234",
                     LocalDate.now(ZoneId.of("Europe/Oslo")).plusWeeks(4).atTime(23, 59, 59),
                     opprettet.opprettet,
@@ -466,7 +555,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     KlageStatus.OPPRETTET,
                 ),
             )
-        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
+        assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, null))
         return opprettet
     }
 
@@ -501,7 +590,6 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     rs.getObject("klage_id", UUID::class.java),
                     rs.getObject("digisos_id", UUID::class.java),
                     rs.getObject("vedtak_filreferanse_id", UUID::class.java),
-                    rs.getObject("person_id", String::class.java),
                     rs.getString("kommunenummer"),
                     rs.getObject("digital_klagefrist", LocalDateTime::class.java),
                     rs.getObject("opprettet", LocalDateTime::class.java),
@@ -514,19 +602,19 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         jdbcClient
             .sql("SELECT * FROM klage WHERE id = :klageId")
             .param("klageId", klageId)
-            .query { rs, _ -> Klage(rs.getObject("id", UUID::class.java), rs.getString("begrunnelse")) }
+            .query { rs, _ -> Klage(rs.getObject("id", UUID::class.java), rs.getString("person_id"), rs.getString("begrunnelse")) }
             .list()
 
     private fun klageRowsForSak(): List<Klage> =
         jdbcClient
             .sql(
                 """
-                SELECT k.id, k.begrunnelse
+                SELECT k.id, k.person_id, k.begrunnelse
                 FROM klage k JOIN klage_metadata m ON k.id = m.klage_id
                 WHERE m.digisos_id = :digisosId
                 """.trimIndent(),
             ).param("digisosId", digisosId)
-            .query { rs, _ -> Klage(rs.getObject("id", UUID::class.java), rs.getString("begrunnelse")) }
+            .query { rs, _ -> Klage(rs.getObject("id", UUID::class.java), rs.getString("person_id"), rs.getString("begrunnelse")) }
             .list()
 
     private fun kommuneInfo(

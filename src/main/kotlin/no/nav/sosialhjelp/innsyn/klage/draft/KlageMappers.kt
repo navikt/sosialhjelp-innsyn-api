@@ -14,7 +14,6 @@ object KlageMetadataRowMapper : RowMapper<KlageMetadata> {
             klageId = rs.getObject("klage_id", UUID::class.java),
             digisosId = rs.getObject("digisos_id", UUID::class.java),
             vedtakFilreferanseId = rs.getObject("vedtak_filreferanse_id", UUID::class.java),
-            personId = rs.getString("person_id"),
             kommunenummer = rs.getString("kommunenummer"),
             digitalKlagefrist = rs.getObject("digital_klagefrist", LocalDateTime::class.java),
             opprettet = rs.getObject("opprettet", LocalDateTime::class.java),
@@ -30,6 +29,7 @@ object KlageRowMapper : RowMapper<Klage> {
     ): Klage =
         Klage(
             id = rs.getObject("id", UUID::class.java),
+            personId = rs.getString("person_id"),
             begrunnelse = rs.getString("begrunnelse"),
         )
 }
@@ -39,7 +39,6 @@ fun KlageMetadata.toSqlParams(): Map<String, Any?> =
         "klageId" to klageId,
         "digisosId" to digisosId,
         "vedtakFilreferanseId" to vedtakFilreferanseId,
-        "personId" to personId,
         "kommunenummer" to kommunenummer,
         "digitalKlagefrist" to digitalKlagefrist,
         "opprettet" to opprettet,
@@ -50,5 +49,6 @@ fun KlageMetadata.toSqlParams(): Map<String, Any?> =
 fun Klage.toSqlParams(): Map<String, Any?> =
     mapOf(
         "id" to id,
+        "personId" to personId,
         "begrunnelse" to begrunnelse,
     )

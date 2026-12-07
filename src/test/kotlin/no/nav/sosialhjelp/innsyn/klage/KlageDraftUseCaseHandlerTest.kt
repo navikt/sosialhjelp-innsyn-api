@@ -42,7 +42,6 @@ internal class KlageDraftUseCaseHandlerTest {
             klageId,
             digisosId,
             vedtakId,
-            "personId",
             "1234",
             LocalDateTime.of(2026, 2, 3, 23, 59, 59),
             LocalDateTime.of(2026, 1, 2, 3, 4, 5),
@@ -136,7 +135,7 @@ internal class KlageDraftUseCaseHandlerTest {
     @ValueSource(strings = ["Uenig i vedtaket"])
     fun `henter utkast med lagret begrunnelse`(begrunnelse: String?) =
         runTest {
-            val utkast = metadata to Klage(klageId, begrunnelse)
+            val utkast = metadata to Klage(klageId, "personId", begrunnelse)
             coEvery { klageDraftService.getDraft(klageId, digisosId) } returns utkast
 
             assertThat(handler.getDraft(klageId, digisosId)).isSameAs(utkast)

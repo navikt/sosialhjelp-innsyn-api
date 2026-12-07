@@ -14,6 +14,11 @@ interface KlageJobService {
 
     suspend fun setStatusMottatt(klageId: UUID)
 
+    suspend fun avsluttKlage(
+        klageId: UUID,
+        status: KlageStatus,
+    )
+
     suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int
 }
 
@@ -24,9 +29,15 @@ class KlageJobServiceImpl(
 ) : KlageJobService {
     override suspend fun hentKlagerStatusSendt(): List<UUID> = runQuery { klageRepository.hentKlagerSendt() }
 
-    override suspend fun setStatusMottatt(klageId: UUID) {
+    override suspend fun setStatusMottatt(klageId: UUID) = avsluttKlage(klageId, KlageStatus.MOTTATT_FSL)
+
+    override suspend fun avsluttKlage(
+        klageId: UUID,
+        status: KlageStatus,
+    ) {
+        require(status.erAvsluttet) { "Klage kan bare avsluttes med status MOTTATT_FSL eller MANUELT_KVITTERT_UT" }
         runInTransaction {
-            klageRepository.updateStatus(klageId, KlageStatus.MOTTATT_FSL)
+            klageRepository.updateStatus(klageId, status)
             klageRepository.deleteKlage(klageId)
         }
     }

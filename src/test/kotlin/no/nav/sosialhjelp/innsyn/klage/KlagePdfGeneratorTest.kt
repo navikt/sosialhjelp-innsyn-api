@@ -42,12 +42,13 @@ internal class KlagePdfGeneratorTest {
         assertThat(extracted).containsSubsequence(
             "Klage på vedtak om økonomisk sosialhjelp",
             "Vedtaksreferanse: 20260110-72",
-            "Eg vil klage på vedtaket",
-            "Vedlegg",
-            "vedlegg.pdf",
             "Klaga er send: 01.02.2026 11:15",
             "Send til: Nav Testenhet (12345678)",
             "Klaga er elektronisk autentisert med ID-porten.",
+            "Kvifor er du usamd i vedtaket?",
+            "Eg vil klage på vedtaket",
+            "Vedlegg",
+            "vedlegg.pdf",
         )
         val utenBegrunnelse = extractText(KlagePdfGenerator.generatePdf(klage.copy(begrunnelse = null), vedleggSpec(), KlagePdfLocale.NN))
         assertThat(utenBegrunnelse).contains("<Grunngjeving ikkje oppgitt>", "Ingen vedlegg")
@@ -67,14 +68,14 @@ internal class KlagePdfGeneratorTest {
             "FLYKTIG SKINNFELL",
             "14120623132",
             "Vedtaksreferanse: 20260110-72",
+            "Klagen er sendt: 14.07.2026 12:15",
+            "Sendt til: Nav Testenhet (12345678)",
+            "Klagen er elektronisk autentisert med ID-porten.",
             "Første linje",
             "Andre linje",
             "Tredje linje",
             "Vedlegg",
             "vedlegg-rapport.pdf",
-            "Klagen er sendt: 14.07.2026 12:15",
-            "Sendt til: Nav Testenhet (12345678)",
-            "Klagen er elektronisk autentisert med ID-porten.",
         )
         assertThat(winter).contains("Klagen er sendt: 14.01.2026 11:15")
         assertThat(summer).doesNotContain("PersonId:", "DigisosId", "KlageId", klage.digisosId, klage.klageId)

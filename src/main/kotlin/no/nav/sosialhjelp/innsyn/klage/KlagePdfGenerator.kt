@@ -74,9 +74,20 @@ object KlagePdfGenerator {
         addBodyHeading(pdf, boldFont, "Vedtaksreferanse: ${jsonKlage.vedtakReferanse.referanse}")
         pdf.addBlankLine()
 
+        addBodyText(pdf, boldFont, "$klagenErSendt: ${jsonKlage.innsendingstidspunkt.toOsloDisplayTime()}")
+        addBodyText(pdf, boldFont, "$sendtTil: ${jsonKlage.getMottakerInfo()}")
+
+        pdf.addBlankLine()
+
+        val klagen = if (locale == KlagePdfLocale.NN) "Klaga" else "Klagen"
+        addBodyText(pdf, regularFont, "$klagen er elektronisk autentisert med ID-porten.")
+
+        pdf.addBlankLine()
+
         val hvorforUenig = if (locale == KlagePdfLocale.NN) "Kvifor er du usamd i vedtaket?" else "Hvorfor er du uenig i vedtaket?"
         addBodyHeading(pdf, boldFont, hvorforUenig)
         addBodyText(pdf, regularFont, jsonKlage.begrunnelse?.klageTekst ?: manglendeBegrunnelse)
+
         pdf.addBlankLine()
 
         addBodyHeading(pdf, boldFont, "Vedlegg")
@@ -87,15 +98,6 @@ object KlagePdfGenerator {
             filenames.forEach { filename -> addBodyText(pdf, regularFont, filename ?: "") }
         }
 
-        pdf.addBlankLine()
-        pdf.addBlankLine()
-
-        addBodyText(pdf, boldFont, "$klagenErSendt: ${jsonKlage.innsendingstidspunkt.toOsloDisplayTime()}")
-        addBodyText(pdf, boldFont, "$sendtTil: ${jsonKlage.getMottakerInfo()}")
-
-        pdf.addBlankLine()
-        val klagen = if (locale == KlagePdfLocale.NN) "Klaga" else "Klagen"
-        addBodyText(pdf, regularFont, "$klagen er elektronisk autentisert med ID-porten.")
         return pdf.finish()
     }
 

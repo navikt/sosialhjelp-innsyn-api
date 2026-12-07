@@ -438,6 +438,19 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
+    fun `lister ingen utkast naar soknaden ikke har klager`() {
+        doGet("$BASE_PATH/utkast", listOf(digisosId))
+            .expectStatus()
+            .isOk
+            .expectBody()
+            .jsonPath("$.length()")
+            .isEqualTo(0)
+
+        assertThat(metadataRows()).isEmpty()
+        assertThat(klageRowsForSak()).isEmpty()
+    }
+
+    @Test
     fun `lister kun apne utkast for soknaden`() {
         val apent = createDraft()
         val sendt = createDraft(annetVedtakId)

@@ -137,10 +137,19 @@ class KlageRepository(
             .optional()
             .orElse(null)
 
-    fun hentMetadataForDigisosId(digisosId: UUID): List<KlageMetadata> =
+    fun hentMetadataForDigisosId(
+        digisosId: UUID,
+        statuser: List<KlageStatus>,
+    ): List<KlageMetadata> =
         jdbcClient
-            .sql("SELECT * FROM klage_metadata WHERE digisos_id = :digisosId ORDER BY opprettet")
-            .param("digisosId", digisosId)
+            .sql(
+                """
+                SELECT * FROM klage_metadata
+                WHERE digisos_id = :digisosId AND status IN (:statuser)
+                ORDER BY opprettet
+                """.trimIndent(),
+            ).param("digisosId", digisosId)
+            .param("statuser", statuser.map { it.name })
             .query(KlageMetadataRowMapper)
             .list()
 
@@ -158,6 +167,15 @@ class KlageRepository(
             .query(KlageRowMapper)
             .optional()
             .orElse(null)
+
+    fun getKlager(klageIds: List<UUID>): List<Klage> {
+        if (klageIds.isEmpty()) return emptyList()
+        return jdbcClient
+            .sql("SELECT * FROM klage WHERE id IN (:klageIds)")
+            .param("klageIds", klageIds)
+            .query(KlageRowMapper)
+            .list()
+    }
 
     /** Sletter metadata. Tilhørende rad i klage slettes av ON DELETE CASCADE. */
     fun delete(klageId: UUID): Boolean =
@@ -185,4 +203,19 @@ class KlageRepository(
             .param("statuser", listOf(KlageStatus.MOTTATT_FSL.name, KlageStatus.MANUELT_KVITTERT_UT.name))
             .param("dato", dato)
             .update()
+
+    fun hentAlleKlagerOpen(): List<KlageMetadata> =
+        jdbcClient
+            .sql("SELECT * FROM klage_metadata WHERE status IN (:statuser)")
+            .param("statuser", listOf(KlageStatus.OPPRETTET.name, KlageStatus.INNSENDING_FEILET.name))
+            .query(KlageMetadataRowMapper)
+            .list()
+
+    fun slettAlleMetadata(klageIds: List<UUID>): Int {
+        if (klageIds.isEmpty()) return 0
+        return jdbcClient
+            .sql("DELETE FROM klage_metadata WHERE klage_id IN (:klageIds)")
+            .param("klageIds", klageIds)
+            .update()
+    }
 }

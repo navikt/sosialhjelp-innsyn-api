@@ -2,6 +2,7 @@ package no.nav.sosialhjelp.innsyn.klage.job
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
 import org.springframework.stereotype.Service
@@ -10,6 +11,8 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 interface KlageJobService {
+    suspend fun hentOpenKlager(): List<KlageMetadata>
+
     suspend fun hentKlagerStatusSendt(): List<UUID>
 
     suspend fun setStatusMottatt(klageId: UUID)
@@ -20,6 +23,8 @@ interface KlageJobService {
     )
 
     suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int
+
+    suspend fun slettKlager(fristPassert: List<KlageMetadata>): Int
 }
 
 @Service
@@ -27,6 +32,8 @@ class KlageJobServiceImpl(
     private val transactionTemplate: TransactionTemplate,
     private val klageRepository: KlageRepository,
 ) : KlageJobService {
+    override suspend fun hentOpenKlager(): List<KlageMetadata> = klageRepository.hentAlleKlagerOpen()
+
     override suspend fun hentKlagerStatusSendt(): List<UUID> = runQuery { klageRepository.hentKlagerSendt() }
 
     override suspend fun setStatusMottatt(klageId: UUID) = avsluttKlage(klageId, KlageStatus.MOTTATT_FSL)
@@ -42,7 +49,12 @@ class KlageJobServiceImpl(
         }
     }
 
-    override suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int = runQuery { klageRepository.slettMetadataMottattEldreEnn(dato) }
+    override suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int =
+        runQuery {
+            klageRepository.slettMetadataMottattEldreEnn(dato)
+        }
+
+    override suspend fun slettKlager(klageIds: List<KlageMetadata>): Int = klageRepository.slettAlleMetadata(klageIds.map { it.klageId })
 
     private suspend fun <T> runInTransaction(block: () -> T): T =
         withContext(Dispatchers.IO) {

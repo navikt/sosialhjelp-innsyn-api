@@ -276,7 +276,27 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         lagreMetadata(nyMetadata())
         lagreMetadata(eldste)
 
-        assertThat(klageRepository.hentMetadataForDigisosId(digisosId)).containsExactly(eldste, nyeste)
+        assertThat(klageRepository.hentMetadataForDigisosId(digisosId, listOf(KlageStatus.OPPRETTET)))
+            .containsExactly(eldste, nyeste)
+    }
+
+    @Test
+    fun `henter bare metadata med valgte statuser for valgt digisosId sortert etter opprettet`() {
+        val digisosId = UUID.randomUUID()
+        val metadata =
+            KlageStatus.entries.mapIndexed { index, status ->
+                val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5).plusDays(index.toLong())
+                nyMetadata(digisosId = digisosId, opprettet = opprettet).copy(status = status, sendt = opprettet)
+            }
+        metadata.reversed().forEach { lagreMetadata(it) }
+        lagreMetadata(nyMetadata())
+        val statuser = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
+
+        assertThat(klageRepository.hentMetadataForDigisosId(digisosId, statuser))
+            .containsExactlyElementsOf(metadata.filter { it.status in statuser })
+        assertThat(klageRepository.hentMetadataForDigisosId(digisosId, listOf(KlageStatus.SENDT)))
+            .containsExactlyElementsOf(metadata.filter { it.status == KlageStatus.SENDT })
+        assertThat(klageRepository.hentMetadataForDigisosId(UUID.randomUUID(), statuser)).isEmpty()
     }
 
     @Test
@@ -414,7 +434,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     fun `henter null for ukjent klage`() {
         assertThat(klageRepository.getMetadata(UUID.randomUUID())).isNull()
         assertThat(klageRepository.getKlage(UUID.randomUUID())).isNull()
-        assertThat(klageRepository.hentMetadataForDigisosId(UUID.randomUUID())).isEmpty()
+        assertThat(klageRepository.hentMetadataForDigisosId(UUID.randomUUID(), listOf(KlageStatus.OPPRETTET))).isEmpty()
         assertThat(klageRepository.hentMetadataForVedtakId(UUID.randomUUID())).isEmpty()
         assertThat(klageRepository.delete(UUID.randomUUID())).isFalse()
         assertThat(klageRepository.deleteKlage(UUID.randomUUID())).isFalse()

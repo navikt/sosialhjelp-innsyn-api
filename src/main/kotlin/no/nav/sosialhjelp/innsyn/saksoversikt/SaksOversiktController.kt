@@ -115,10 +115,14 @@ class SaksOversiktController(
                 }.filter { utbetaling -> utbetaling.tom?.isBefore(LocalDate.now().minusDays(21)) ?: false }
 
         return when {
-            model.utbetalinger.isNotEmpty() && model.utbetalinger.size == filterUtbetalinger.size -> 0
-            else ->
+            model.utbetalinger.isNotEmpty() && model.utbetalinger.size == filterUtbetalinger.size -> {
+                0
+            }
+
+            else -> {
                 hentNyeVilkar(model, fiksDigisosId).size +
                     hentNyeDokumentasjonkrav(model, fiksDigisosId).sumOf { it.dokumentasjonkravElementer.size }
+            }
         }
     }
 

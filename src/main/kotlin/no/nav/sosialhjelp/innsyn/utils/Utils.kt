@@ -27,17 +27,21 @@ fun hentUrlFraFilreferanse(
     filreferanse: JsonFilreferanse,
 ): String =
     when (filreferanse) {
-        is JsonDokumentlagerFilreferanse ->
+        is JsonDokumentlagerFilreferanse -> {
             clientProperties.fiksDokumentlagerEndpointUrl +
                 "/dokumentlager/nedlasting/niva4/${filreferanse.id}?inline=true"
+        }
 
-        is JsonSvarUtFilreferanse ->
+        is JsonSvarUtFilreferanse -> {
             clientProperties.fiksSvarUtEndpointUrl +
                 "/forsendelse/${filreferanse.id}/${filreferanse.nr}?inline=true"
+        }
 
-        else -> throw RuntimeException(
-            "Noe uventet feilet. JsonFilreferanse på annet format enn JsonDokumentlagerFilreferanse og JsonSvarUtFilreferanse",
-        )
+        else -> {
+            throw RuntimeException(
+                "Noe uventet feilet. JsonFilreferanse på annet format enn JsonDokumentlagerFilreferanse og JsonSvarUtFilreferanse",
+            )
+        }
     }
 
 fun hentDokumentlagerUrl(

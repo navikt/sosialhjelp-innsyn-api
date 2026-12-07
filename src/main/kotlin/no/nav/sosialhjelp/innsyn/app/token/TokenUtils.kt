@@ -16,7 +16,10 @@ object TokenUtils {
                 val jwt: Jwt = authenticationToken.credentials as Jwt
                 jwt.getClaim("pid") ?: jwt.subject
             }
-            else -> null
+
+            else -> {
+                null
+            }
         }
 
     suspend fun getToken(): Token = getTokenOrNull() ?: error("No token in request context")
@@ -28,7 +31,9 @@ object TokenUtils {
                 Token(creds.tokenValue)
             }
 
-            else -> null
+            else -> {
+                null
+            }
         }
 
     private suspend fun getAuthenticationToken(): Authentication? =

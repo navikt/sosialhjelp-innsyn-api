@@ -26,20 +26,24 @@ class InnsynService(
         return when {
             kommuneService.erInnsynDeaktivertForKommune(
                 digisosSak.fiksDigisosId,
-            ) ->
+            ) -> {
                 log.debug("Kommune har deaktivert innsyn -> henter ikke innsynsdata").let {
                     null
                 }
+            }
 
-            metadataId != null && sistOppdatert != null ->
+            metadataId != null && sistOppdatert != null -> {
                 fiksService.getDocument(
                     digisosSak.fiksDigisosId,
                     metadataId,
                     JsonDigisosSoker::class.java,
                     "${metadataId}_$sistOppdatert",
                 )
+            }
 
-            else -> null
+            else -> {
+                null
+            }
         }
     }
 
@@ -59,14 +63,17 @@ class InnsynService(
     suspend fun hentOriginalSoknad(digisosSak: DigisosSak): JsonSoknad? {
         val originalMetadataId = digisosSak.originalSoknadNAV?.metadata
         return when {
-            originalMetadataId != null ->
+            originalMetadataId != null -> {
                 fiksService.getDocument(
                     digisosSak.fiksDigisosId,
                     originalMetadataId,
                     JsonSoknad::class.java,
                 )
+            }
 
-            else -> null
+            else -> {
+                null
+            }
         }
     }
 

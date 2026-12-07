@@ -86,7 +86,10 @@ sealed class TexasClient(
             }
 
         return when (response) {
-            is TokenResponse.Success -> Token(response.accessToken)
+            is TokenResponse.Success -> {
+                Token(response.accessToken)
+            }
+
             is TokenResponse.Error -> {
                 error(
                     "Feil ved henting av $tokenEndpointType-token fra Texas. Statuscode: ${response.status}. Error: ${response.error}",

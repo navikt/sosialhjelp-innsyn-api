@@ -33,6 +33,10 @@ class SendKlageUseCaseHandler(
         klageService
             .hentKlageForVedtak(digisosId, metadata.vedtakFilreferanseId)
             ?.also {
+                if (it.klageId == klageId) {
+                    klageDraftService.setStatusSendt(klageId, digisosId)
+                    return
+                }
                 klageDraftService.deleteDraft(klageId, digisosId)
                 throw KlageIkkeTilgjengeligException(
                     "Det finnes allerede en innsend klage for vedtak ${metadata.vedtakFilreferanseId} med klageId ${it.klageId}",

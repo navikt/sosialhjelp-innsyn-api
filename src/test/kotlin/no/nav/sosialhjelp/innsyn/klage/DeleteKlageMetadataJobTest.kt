@@ -29,6 +29,7 @@ internal class DeleteKlageMetadataJobTest {
     private val leaderElection = mockk<LeaderElection>()
     private val job = DeleteKlageMetadataJob(klageJobService, leaderElection)
     private val naa = LocalDateTime.of(2026, 12, 7, 12, 0)
+    private val tillatteStatuser = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
 
     @BeforeEach
     fun setUp() {
@@ -38,7 +39,7 @@ internal class DeleteKlageMetadataJobTest {
         coEvery { leaderElection.isLeader() } returns true
         coEvery { klageJobService.slettMetadataEldreEnn(any()) } returns 0
         coEvery { klageJobService.hentOpenKlager() } returns emptyList()
-        coEvery { klageJobService.slettKlager(any()) } answers { firstArg<List<KlageMetadata>>().size }
+        coEvery { klageJobService.slettKlager(any(), tillatteStatuser) } answers { firstArg<List<UUID>>().size }
     }
 
     @AfterEach
@@ -53,7 +54,7 @@ internal class DeleteKlageMetadataJobTest {
 
             coVerify(exactly = 0) { klageJobService.slettMetadataEldreEnn(any()) }
             coVerify(exactly = 0) { klageJobService.hentOpenKlager() }
-            coVerify(exactly = 0) { klageJobService.slettKlager(any()) }
+            coVerify(exactly = 0) { klageJobService.slettKlager(any(), any()) }
         }
 
     @Test
@@ -65,9 +66,9 @@ internal class DeleteKlageMetadataJobTest {
                 leaderElection.isLeader()
                 klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(emptyList())
+                klageJobService.slettKlager(emptyList(), tillatteStatuser)
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(emptyList())
+                klageJobService.slettKlager(emptyList(), tillatteStatuser)
             }
         }
 
@@ -87,9 +88,9 @@ internal class DeleteKlageMetadataJobTest {
                 leaderElection.isLeader()
                 klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(listOf(utlopt))
+                klageJobService.slettKlager(listOf(utlopt.klageId), tillatteStatuser)
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(emptyList())
+                klageJobService.slettKlager(emptyList(), tillatteStatuser)
             }
         }
 
@@ -109,9 +110,9 @@ internal class DeleteKlageMetadataJobTest {
                 leaderElection.isLeader()
                 klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(emptyList())
+                klageJobService.slettKlager(emptyList(), tillatteStatuser)
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(listOf(eldre))
+                klageJobService.slettKlager(listOf(eldre.klageId), tillatteStatuser)
             }
         }
 
@@ -131,9 +132,9 @@ internal class DeleteKlageMetadataJobTest {
                 leaderElection.isLeader()
                 klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(listOf(utloptOgGammel))
+                klageJobService.slettKlager(listOf(utloptOgGammel.klageId), tillatteStatuser)
                 klageJobService.hentOpenKlager()
-                klageJobService.slettKlager(listOf(gammel))
+                klageJobService.slettKlager(listOf(gammel.klageId), tillatteStatuser)
             }
         }
 
@@ -146,7 +147,7 @@ internal class DeleteKlageMetadataJobTest {
             assertThat(assertThrows<IllegalStateException> { job.deleteKlageMetadata() }).isSameAs(feil)
 
             coVerify(exactly = 0) { klageJobService.hentOpenKlager() }
-            coVerify(exactly = 0) { klageJobService.slettKlager(any()) }
+            coVerify(exactly = 0) { klageJobService.slettKlager(any(), any()) }
         }
 
     @Test
@@ -155,12 +156,12 @@ internal class DeleteKlageMetadataJobTest {
             val utlopt = metadata(KlageStatus.OPPRETTET, digitalKlagefrist = naa.minusDays(1))
             val feil = IllegalStateException("Sletting feilet")
             coEvery { klageJobService.hentOpenKlager() } returns listOf(utlopt)
-            coEvery { klageJobService.slettKlager(listOf(utlopt)) } throws feil
+            coEvery { klageJobService.slettKlager(listOf(utlopt.klageId), tillatteStatuser) } throws feil
 
             assertThat(assertThrows<IllegalStateException> { job.deleteKlageMetadata() }).isSameAs(feil)
 
             coVerify(exactly = 1) { klageJobService.hentOpenKlager() }
-            coVerify(exactly = 1) { klageJobService.slettKlager(listOf(utlopt)) }
+            coVerify(exactly = 1) { klageJobService.slettKlager(listOf(utlopt.klageId), tillatteStatuser) }
         }
 
     private fun metadata(

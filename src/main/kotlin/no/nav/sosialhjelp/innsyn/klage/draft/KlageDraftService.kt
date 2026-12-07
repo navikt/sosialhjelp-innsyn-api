@@ -188,12 +188,11 @@ class KlageDraftServiceImpl(
         }
     }
 
-    private fun verifiserKlageStatus(
+    private suspend fun verifiserKlageStatus(
         klageId: UUID,
         forventedeStatuser: List<KlageStatus>,
     ) {
-        klageRepository
-            .getMetadata(klageId)
+        runQuery { klageRepository.getMetadata(klageId) }
             ?.also { metadata ->
                 check(metadata.status in forventedeStatuser) {
                     "Klage (klageId=$klageId) har status ${metadata.status}. Forventet status $forventedeStatuser"

@@ -24,7 +24,10 @@ interface KlageJobService {
 
     suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int
 
-    suspend fun slettKlager(fristPassert: List<KlageMetadata>): Int
+    suspend fun slettKlager(
+        klageIds: List<UUID>,
+        tillatteStatuser: List<KlageStatus>,
+    ): Int
 }
 
 @Service
@@ -54,7 +57,10 @@ class KlageJobServiceImpl(
             klageRepository.slettMetadataMottattEldreEnn(dato)
         }
 
-    override suspend fun slettKlager(klageIds: List<KlageMetadata>): Int = klageRepository.slettAlleMetadata(klageIds.map { it.klageId })
+    override suspend fun slettKlager(
+        klageIds: List<UUID>,
+        tillatteStatuser: List<KlageStatus>,
+    ): Int = klageRepository.slettAlleMetadata(klageIds, tillatteStatuser)
 
     private suspend fun <T> runInTransaction(block: () -> T): T =
         withContext(Dispatchers.IO) {

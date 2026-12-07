@@ -430,6 +430,60 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class)
+    fun `sletter bare valgte metadata med status tillatt av kalleren`(status: KlageStatus) {
+        val metadata = nyMetadata().copy(status = status, sendt = TimestampUtil.nowWithMillis())
+        val annenMetadata = metadata.copy(klageId = UUID.randomUUID())
+        listOf(metadata, annenMetadata).forEach {
+            lagreMetadata(it)
+            lagreBegrunnelse(it.klageId)
+        }
+
+        assertThat(klageRepository.slettAlleMetadata(listOf(metadata.klageId), listOf(status))).isEqualTo(1)
+
+        assertThat(klageRepository.getMetadata(metadata.klageId)).isNull()
+        assertThat(klageRepository.getKlage(metadata.klageId)).isNull()
+        assertThat(klageRepository.getMetadata(annenMetadata.klageId)).isEqualTo(annenMetadata)
+        assertThat(klageRepository.getKlage(annenMetadata.klageId)).isNotNull()
+    }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `utdatert utvalg sletter ikke en klage som har blitt sendt`(status: KlageStatus) {
+        val digisosId = UUID.randomUUID()
+        val metadata = nyMetadata(digisosId = digisosId).copy(status = status)
+        val annetUtkast = nyMetadata(digisosId = digisosId)
+        listOf(metadata, annetUtkast).forEach {
+            lagreMetadata(it)
+            lagreBegrunnelse(it.klageId)
+        }
+        val tillatteStatuser = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
+        val utvalg = klageRepository.hentMetadataForDigisosId(digisosId, tillatteStatuser).map { it.klageId }
+        val sendt = TimestampUtil.nowWithMillis()
+        klageRepository.markAsSent(metadata.klageId, sendt)
+
+        assertThat(klageRepository.slettAlleMetadata(utvalg, tillatteStatuser)).isEqualTo(1)
+
+        assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendt))
+        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertThat(klageRepository.getMetadata(annetUtkast.klageId)).isNull()
+        assertThat(klageRepository.getKlage(annetUtkast.klageId)).isNull()
+    }
+
+    @Test
+    fun `tomme ider eller tillatte statuser sletter ingenting`() {
+        val metadata = nyMetadata()
+        lagreMetadata(metadata)
+        lagreBegrunnelse(metadata.klageId)
+
+        assertThat(klageRepository.slettAlleMetadata(emptyList(), listOf(KlageStatus.OPPRETTET))).isZero()
+        assertThat(klageRepository.slettAlleMetadata(listOf(metadata.klageId), emptyList())).isZero()
+
+        assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata)
+        assertThat(klageRepository.getKlage(metadata.klageId)).isNotNull()
+    }
+
     @Test
     fun `henter null for ukjent klage`() {
         assertThat(klageRepository.getMetadata(UUID.randomUUID())).isNull()

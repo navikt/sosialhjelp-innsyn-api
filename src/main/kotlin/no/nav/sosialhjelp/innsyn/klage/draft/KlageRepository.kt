@@ -211,11 +211,15 @@ class KlageRepository(
             .query(KlageMetadataRowMapper)
             .list()
 
-    fun slettAlleMetadata(klageIds: List<UUID>): Int {
-        if (klageIds.isEmpty()) return 0
+    fun slettAlleMetadata(
+        klageIds: List<UUID>,
+        tillatteStatuser: List<KlageStatus>,
+    ): Int {
+        if (klageIds.isEmpty() || tillatteStatuser.isEmpty()) return 0
         return jdbcClient
-            .sql("DELETE FROM klage_metadata WHERE klage_id IN (:klageIds)")
+            .sql("DELETE FROM klage_metadata WHERE klage_id IN (:klageIds) AND status IN (:statuser)")
             .param("klageIds", klageIds)
+            .param("statuser", tillatteStatuser.map { it.name })
             .update()
     }
 }

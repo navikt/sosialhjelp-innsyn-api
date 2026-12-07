@@ -2,6 +2,7 @@ package no.nav.sosialhjelp.innsyn.klage.job
 
 import no.nav.sosialhjelp.innsyn.app.LeaderElection
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
 import no.nav.sosialhjelp.innsyn.utils.logger
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -38,7 +39,10 @@ class DeleteKlageMetadataJob(
             .hentOpenKlager()
             .filter { open -> TimestampUtil.nowWithMillis() > open.digitalKlagefrist }
             .also { fristPassert ->
-                klageJobService.slettKlager(fristPassert)
+                klageJobService.slettKlager(
+                    fristPassert.map { it.klageId },
+                    listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+                )
             }.also { fristPassert ->
                 logger.info("Slettet $fristPassert klage-metadata med frist passert")
             }
@@ -49,7 +53,10 @@ class DeleteKlageMetadataJob(
             .hentOpenKlager()
             .filter { open -> open.opprettet < dato }
             .also { underArbeidEldreEnn ->
-                klageJobService.slettKlager(underArbeidEldreEnn)
+                klageJobService.slettKlager(
+                    underArbeidEldreEnn.map { it.klageId },
+                    listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET),
+                )
             }.also { underArbeidEldreEnn ->
                 logger.info("Slettet $underArbeidEldreEnn klage-metadata under arbeid eldre enn $ANTALL_DAGER_MELLOMLAGRING dager")
             }

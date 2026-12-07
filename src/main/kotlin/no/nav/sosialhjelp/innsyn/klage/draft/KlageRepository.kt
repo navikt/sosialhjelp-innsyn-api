@@ -14,6 +14,7 @@ class KlageRepository(
         digisosId: UUID,
         vedtakId: UUID,
         personId: String,
+        kommunenummer: String,
     ): UUID {
         val klageId = UUID.randomUUID()
         val created = TimestampUtil.nowWithMillis()
@@ -22,8 +23,8 @@ class KlageRepository(
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, opprettet, status)
-                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :opprettet, :status)
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, opprettet, status)
+                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :kommunenummer, :opprettet, :status)
                 """.trimIndent(),
             ).params(
                 mapOf(
@@ -31,6 +32,7 @@ class KlageRepository(
                     "digisosId" to digisosId,
                     "vedtakFilreferanseId" to vedtakId,
                     "personId" to personId,
+                    "kommunenummer" to kommunenummer,
                     "opprettet" to created,
                     "status" to status.name,
                 ),

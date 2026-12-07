@@ -454,7 +454,16 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(lagret.personId).isNotBlank()
         assertThat(lagret)
             .isEqualTo(
-                KlageMetadata(opprettet.klageId, digisosId, vedtakId, lagret.personId, opprettet.opprettet, null, KlageStatus.OPPRETTET),
+                KlageMetadata(
+                    opprettet.klageId,
+                    digisosId,
+                    vedtakId,
+                    lagret.personId,
+                    "1234",
+                    opprettet.opprettet,
+                    null,
+                    KlageStatus.OPPRETTET,
+                ),
             )
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, null))
         return opprettet
@@ -492,6 +501,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     rs.getObject("digisos_id", UUID::class.java),
                     rs.getObject("vedtak_filreferanse_id", UUID::class.java),
                     rs.getObject("person_id", String::class.java),
+                    rs.getString("kommunenummer"),
                     rs.getObject("opprettet", LocalDateTime::class.java),
                     rs.getObject("sendt", LocalDateTime::class.java),
                     KlageStatus.valueOf(rs.getString("status")),

@@ -31,7 +31,16 @@ internal class KlageDraftServiceEierskapTest {
     private val digisosId = UUID.randomUUID()
     private val klageId = UUID.randomUUID()
     private val metadata =
-        KlageMetadata(klageId, digisosId, UUID.randomUUID(), PERSON_ID, LocalDateTime.of(2026, 1, 2, 3, 4, 5), null, KlageStatus.OPPRETTET)
+        KlageMetadata(
+            klageId,
+            digisosId,
+            UUID.randomUUID(),
+            PERSON_ID,
+            "1234",
+            LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+            null,
+            KlageStatus.OPPRETTET,
+        )
 
     @BeforeEach
     fun setUp() {

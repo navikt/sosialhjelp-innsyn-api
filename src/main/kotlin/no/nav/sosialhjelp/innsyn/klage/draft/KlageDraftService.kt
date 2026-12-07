@@ -11,7 +11,6 @@ import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.LocalDateTime
 import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
 
@@ -72,7 +71,7 @@ class KlageDraftServiceImpl(
         val personId = personId()
 
         return runInTransaction {
-            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId)
+            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId, digisosSak.kommunenummer)
             klageRepository.createKlage(klageId)
             klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
         }
@@ -162,11 +161,10 @@ class KlageDraftServiceImpl(
         klageId: UUID,
         digisosId: UUID,
     ) {
-        fiksService.getSoknad(digisosId.toString())
         klageRepository
             .getMetadata(klageId)
             ?.also {
-                if (it.digisosId != digisosId) throw NotFoundException("Fant ikke klage med klageId=$klageId")
+                if (it.digisosId != digisosId) throw NotFoundException("Klage med klageId=$klageId finnes ikke for digisosId=$digisosId")
                 if (it.personId != personId()) {
                     throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=$klageId")
                 }
@@ -180,10 +178,8 @@ class KlageDraftServiceImpl(
         klageRepository
             .getMetadata(klageId)
             ?.also { metadata ->
-                forventedeStatuser.forEach { status ->
-                    if (metadata.status != status) {
-                        throw IllegalStateException("Klage (klageId=$klageId) har status $${metadata.status}. Forventet status $status")
-                    }
+                check(metadata.status in forventedeStatuser) {
+                    "Klage (klageId=$klageId) har status ${metadata.status}. Forventet status $forventedeStatuser"
                 }
             } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
     }

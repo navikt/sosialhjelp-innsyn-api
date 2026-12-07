@@ -24,13 +24,16 @@ internal class KlageMappersTest {
         every { rs.getObject("digisos_id", UUID::class.java) } returns digisosId
         every { rs.getObject("vedtak_filreferanse_id", UUID::class.java) } returns vedtakFilreferanseId
         every { rs.getString("person_id") } returns "personId"
+        every { rs.getString("kommunenummer") } returns "1234"
         every { rs.getObject("opprettet", LocalDateTime::class.java) } returns opprettet
         every { rs.getObject("sendt", LocalDateTime::class.java) } returns sendt
         every { rs.getString("status") } returns status.name
 
         val metadata = KlageMetadataRowMapper.mapRow(rs, 0)
 
-        assertThat(metadata).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "personId", opprettet, sendt, status))
+        assertThat(
+            metadata,
+        ).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "personId", "1234", opprettet, sendt, status))
     }
 
     @Test
@@ -48,10 +51,19 @@ internal class KlageMappersTest {
     fun `lager sql-parametre med samme navn som i sporringene`(status: KlageStatus) {
         val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
         val sendt = opprettet.plusMinutes(1).takeIf { status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL }
-        val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", opprettet, sendt, status)
+        val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", "1234", opprettet, sendt, status)
 
         assertThat(metadata.toSqlParams().keys)
-            .containsExactlyInAnyOrder("klageId", "digisosId", "vedtakFilreferanseId", "personId", "opprettet", "sendt", "status")
+            .containsExactlyInAnyOrder(
+                "klageId",
+                "digisosId",
+                "vedtakFilreferanseId",
+                "personId",
+                "kommunenummer",
+                "opprettet",
+                "sendt",
+                "status",
+            )
         assertThat(metadata.toSqlParams()["status"]).isEqualTo(status.name)
         assertThat(metadata.toSqlParams()["sendt"]).isEqualTo(sendt)
         assertThat(Klage(metadata.klageId, null).toSqlParams().keys).containsExactlyInAnyOrder("id", "begrunnelse")

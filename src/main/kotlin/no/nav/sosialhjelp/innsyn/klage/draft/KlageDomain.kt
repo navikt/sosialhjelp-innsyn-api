@@ -3,7 +3,6 @@ package no.nav.sosialhjelp.innsyn.klage.draft
 import java.time.LocalDateTime
 import java.util.UUID
 
-// TODO Legg til mottaker (kommunenummer i metadata)
 // TODO Digital Klagefrist
 // TODO Slett også personId i tillegg
 data class KlageMetadata(
@@ -11,6 +10,7 @@ data class KlageMetadata(
     val digisosId: UUID,
     val vedtakFilreferanseId: UUID,
     val personId: String,
+    val kommunenummer: String,
     val opprettet: LocalDateTime,
     val sendt: LocalDateTime?,
     val status: KlageStatus,

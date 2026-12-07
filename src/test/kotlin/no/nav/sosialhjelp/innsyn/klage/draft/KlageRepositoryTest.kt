@@ -25,13 +25,14 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val vedtakId = UUID.randomUUID()
         val forOppretting = TimestampUtil.nowWithMillis()
 
-        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER)
+        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
 
         val etterOppretting = TimestampUtil.nowWithMillis()
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         assertThat(metadata.klageId).isEqualTo(klageId)
         assertThat(metadata.personId).isEqualTo(PERSON_ID)
         assertThat(metadata.kommunenummer).isEqualTo(KOMMUNENUMMER)
+        assertThat(metadata.digitalKlagefrist).isEqualTo(DIGITAL_KLAGEFRIST)
         assertThat(metadata.digisosId).isEqualTo(digisosId)
         assertThat(metadata.vedtakFilreferanseId).isEqualTo(vedtakId)
         assertThat(metadata.opprettet).isBetween(forOppretting, etterOppretting)
@@ -45,8 +46,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
 
-        val forsteKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER)
-        val andreKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER)
+        val forsteKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        val andreKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
 
         assertThat(andreKlageId).isNotEqualTo(forsteKlageId)
         assertThat(klageRepository.hentMetadataForVedtakId(vedtakId).map { it.klageId })
@@ -55,8 +56,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `oppdaterer bare begrunnelsen til valgt klage`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         lagreBegrunnelse(klageId)
         lagreBegrunnelse(annenKlageId)
         val metadata = klageRepository.getMetadata(klageId)
@@ -70,7 +85,14 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `lagrer og oppdaterer begrunnelse paa nytt utkast`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         klageRepository.createKlage(klageId)
         assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, null))
 
@@ -83,8 +105,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `sletter bare begrunnelsen til valgt klage og beholder metadata`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         lagreBegrunnelse(klageId)
         lagreBegrunnelse(annenKlageId)
         val metadata = klageRepository.getMetadata(klageId)
@@ -99,8 +135,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     @ParameterizedTest
     @EnumSource(KlageStatus::class, names = ["SENDT", "MOTTATT_FSL"], mode = EnumSource.Mode.EXCLUDE)
     fun `oppdaterer bare status til valgt klage`(status: KlageStatus) {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         lagreBegrunnelse(klageId)
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         val annenMetadata = klageRepository.getMetadata(annenKlageId)
@@ -115,8 +165,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `markerer klage sendt og beholder begrunnelsen`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         klageRepository.createKlage(klageId)
         klageRepository.updateKlage(klageId, "Uenig i vedtaket")
         lagreBegrunnelse(annenKlageId)
@@ -135,8 +199,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `oppdaterer sendt klage til mottatt og beholder opprinnelig sendetidspunkt`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         klageRepository.createKlage(klageId)
         val sendt = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
         klageRepository.markAsSent(klageId, sendt)
@@ -180,8 +258,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, opprettet, status)
-                SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'person', '1234', localtimestamp, 'OPPRETTET'
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, digital_klagefrist, opprettet, status)
+                SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'person', '1234', localtimestamp + interval '28 days', localtimestamp, 'OPPRETTET'
                 FROM generate_series(1, 10000)
                 """.trimIndent(),
             ).update()
@@ -224,8 +302,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     fun `sletting av metadata sletter klagen uten aa slette andre klager`() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
-        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER)
+        val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        val annenKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, PERSON_ID, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
         lagreBegrunnelse(klageId)
         lagreBegrunnelse(annenKlageId)
         val annenMetadata = klageRepository.getMetadata(annenKlageId)
@@ -240,8 +318,22 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Test
     fun `sletting av klage beholder metadata og andre klager`() {
-        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
-        val annenKlageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), PERSON_ID, KOMMUNENUMMER)
+        val klageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
+        val annenKlageId =
+            klageRepository.createKlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                PERSON_ID,
+                KOMMUNENUMMER,
+                DIGITAL_KLAGEFRIST,
+            )
         lagreBegrunnelse(klageId)
         lagreBegrunnelse(annenKlageId)
         val metadata = klageRepository.getMetadata(klageId)
@@ -302,8 +394,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, opprettet, sendt, status)
-                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :kommunenummer, :opprettet, :sendt, :status)
+                INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, person_id, kommunenummer, digital_klagefrist, opprettet, sendt, status)
+                VALUES (:klageId, :digisosId, :vedtakFilreferanseId, :personId, :kommunenummer, :digitalKlagefrist, :opprettet, :sendt, :status)
                 """.trimIndent(),
             ).params(metadata.toSqlParams())
             .update()
@@ -320,6 +412,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
             vedtakFilreferanseId = vedtakId,
             personId = PERSON_ID,
             kommunenummer = KOMMUNENUMMER,
+            digitalKlagefrist = DIGITAL_KLAGEFRIST,
             opprettet = opprettet,
             sendt = null,
             status = KlageStatus.OPPRETTET,
@@ -328,5 +421,6 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     private companion object {
         const val PERSON_ID = "12345678910"
         const val KOMMUNENUMMER = "1234"
+        val DIGITAL_KLAGEFRIST: LocalDateTime = LocalDateTime.of(2026, 2, 3, 23, 59, 59)
     }
 }

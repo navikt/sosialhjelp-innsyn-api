@@ -6,11 +6,13 @@ import no.nav.sosialhjelp.innsyn.app.exceptions.NotFoundException
 import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.KLAGEFRIST_UKER
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalTime
 import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
 
@@ -64,14 +66,15 @@ class KlageDraftServiceImpl(
 
         val digisosSak = fiksService.getSoknad(digisosId.toString())
         val model = eventService.createModel(digisosSak)
-        if (model.saker.flatMap { it.vedtak }.none { it.id == vedtakId.toString() }) {
-            throw VedtakNotValidException("Fant ikke vedtak med vedtaksreferanse $vedtakId")
-        }
+        val vedtak =
+            model.saker.flatMap { it.vedtak }.find { it.id == vedtakId.toString() }
+                ?: throw VedtakNotValidException("Fant ikke vedtak med vedtaksreferanse $vedtakId")
+        val digitalKlagefrist = vedtak.dato.plusWeeks(KLAGEFRIST_UKER).atTime(LocalTime.of(23, 59, 59))
 
         val personId = personId()
 
         return runInTransaction {
-            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId, digisosSak.kommunenummer)
+            val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, personId, digisosSak.kommunenummer, digitalKlagefrist)
             klageRepository.createKlage(klageId)
             klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
         }

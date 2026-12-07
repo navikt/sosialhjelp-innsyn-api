@@ -30,7 +30,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private const val ZONE_STRING = "Europe/Oslo"
-private const val KLAGEFRIST_UKER = 4L
+internal const val KLAGEFRIST_UKER = 4L
 
 @Component
 class JsonKlageGenerator(

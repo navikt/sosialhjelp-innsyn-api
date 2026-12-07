@@ -18,6 +18,7 @@ internal class KlageMappersTest {
         val digisosId = UUID.randomUUID()
         val vedtakFilreferanseId = UUID.randomUUID()
         val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
+        val frist = opprettet.plusWeeks(4)
         val sendt = opprettet.plusMinutes(1).takeIf { status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL }
         val rs = mockk<ResultSet>()
         every { rs.getObject("klage_id", UUID::class.java) } returns klageId
@@ -25,6 +26,7 @@ internal class KlageMappersTest {
         every { rs.getObject("vedtak_filreferanse_id", UUID::class.java) } returns vedtakFilreferanseId
         every { rs.getString("person_id") } returns "personId"
         every { rs.getString("kommunenummer") } returns "1234"
+        every { rs.getObject("digital_klagefrist", LocalDateTime::class.java) } returns frist
         every { rs.getObject("opprettet", LocalDateTime::class.java) } returns opprettet
         every { rs.getObject("sendt", LocalDateTime::class.java) } returns sendt
         every { rs.getString("status") } returns status.name
@@ -33,7 +35,7 @@ internal class KlageMappersTest {
 
         assertThat(
             metadata,
-        ).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "personId", "1234", opprettet, sendt, status))
+        ).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "personId", "1234", frist, opprettet, sendt, status))
     }
 
     @Test
@@ -50,8 +52,10 @@ internal class KlageMappersTest {
     @EnumSource(KlageStatus::class)
     fun `lager sql-parametre med samme navn som i sporringene`(status: KlageStatus) {
         val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
+        val frist = opprettet.plusWeeks(4)
         val sendt = opprettet.plusMinutes(1).takeIf { status == KlageStatus.SENDT || status == KlageStatus.MOTTATT_FSL }
-        val metadata = KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", "1234", opprettet, sendt, status)
+        val metadata =
+            KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "personId", "1234", frist, opprettet, sendt, status)
 
         assertThat(metadata.toSqlParams().keys)
             .containsExactlyInAnyOrder(
@@ -60,6 +64,7 @@ internal class KlageMappersTest {
                 "vedtakFilreferanseId",
                 "personId",
                 "kommunenummer",
+                "digitalKlagefrist",
                 "opprettet",
                 "sendt",
                 "status",

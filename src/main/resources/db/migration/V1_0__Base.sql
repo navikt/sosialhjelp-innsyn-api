@@ -5,6 +5,7 @@ CREATE TABLE klage_metadata
     vedtak_filreferanse_id uuid not null,
     person_id varchar(50) not null,
     kommunenummer varchar(10) not null,
+    digital_klagefrist timestamp not null,
     opprettet timestamp not null,
     sendt timestamp,
     status varchar(50) not null

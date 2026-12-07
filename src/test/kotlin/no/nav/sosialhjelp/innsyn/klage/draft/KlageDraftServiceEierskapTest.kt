@@ -37,6 +37,7 @@ internal class KlageDraftServiceEierskapTest {
             UUID.randomUUID(),
             PERSON_ID,
             "1234",
+            LocalDateTime.of(2026, 1, 30, 23, 59, 59),
             LocalDateTime.of(2026, 1, 2, 3, 4, 5),
             null,
             KlageStatus.OPPRETTET,

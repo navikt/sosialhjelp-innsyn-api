@@ -3,7 +3,6 @@ package no.nav.sosialhjelp.innsyn.klage.draft
 import java.time.LocalDateTime
 import java.util.UUID
 
-// TODO Digital Klagefrist
 // TODO Slett også personId i tillegg
 data class KlageMetadata(
     val klageId: UUID,
@@ -11,6 +10,7 @@ data class KlageMetadata(
     val vedtakFilreferanseId: UUID,
     val personId: String,
     val kommunenummer: String,
+    val digitalKlagefrist: LocalDateTime,
     val opprettet: LocalDateTime,
     val sendt: LocalDateTime?,
     val status: KlageStatus,

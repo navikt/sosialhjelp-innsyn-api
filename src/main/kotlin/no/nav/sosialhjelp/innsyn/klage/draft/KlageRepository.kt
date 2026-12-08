@@ -66,20 +66,28 @@ class KlageRepository(
     fun updateKlage(
         klageId: UUID,
         begrunnelse: String,
+        forventedeStatuser: List<KlageStatus>,
     ) {
+        require(forventedeStatuser.isNotEmpty()) { "Listen over forventede statuser kan ikke være tom" }
         jdbcClient
             .sql(
                 """
                 UPDATE klage
                 SET begrunnelse = :begrunnelse
                 WHERE id = :klageId
+                AND EXISTS (
+                    SELECT 1 FROM klage_metadata
+                    WHERE klage_id = :klageId AND status IN (:forventedeStatuser)
+                )
                 """.trimIndent(),
             ).params(
                 mapOf(
                     "klageId" to klageId,
                     "begrunnelse" to begrunnelse,
+                    "forventedeStatuser" to forventedeStatuser.map { it.name },
                 ),
             ).update()
+            .also { check(it == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle oppdateres" } }
     }
 
     fun slettBegrunnelse(klageId: UUID) {
@@ -124,13 +132,27 @@ class KlageRepository(
     fun markAsSent(
         klageId: UUID,
         sendt: LocalDateTime,
+        forventedeStatuser: List<KlageStatus>,
     ) {
+        require(forventedeStatuser.isNotEmpty()) { "Listen over forventede statuser kan ikke være tom" }
         val oppdatert =
             jdbcClient
-                .sql("UPDATE klage_metadata SET status = :status, sendt = :sendt WHERE klage_id = :klageId")
-                .params(mapOf("klageId" to klageId, "status" to KlageStatus.SENDT.name, "sendt" to sendt))
-                .update()
-        check(oppdatert == 1) { "Fant ikke klage som skulle markeres sendt" }
+                .sql(
+                    """
+                    UPDATE klage_metadata
+                    SET status = :status, sendt = :sendt
+                    WHERE klage_id = :klageId
+                    AND status IN (:forventedeStatuser)
+                    """.trimIndent(),
+                ).params(
+                    mapOf(
+                        "klageId" to klageId,
+                        "status" to KlageStatus.SENDT.name,
+                        "sendt" to sendt,
+                        "forventedeStatuser" to forventedeStatuser.map { it.name },
+                    ),
+                ).update()
+        check(oppdatert == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle markeres sendt" }
     }
 
     fun getMetadata(klageId: UUID): KlageMetadata? =

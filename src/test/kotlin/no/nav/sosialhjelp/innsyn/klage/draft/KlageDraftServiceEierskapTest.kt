@@ -56,6 +56,7 @@ internal class KlageDraftServiceEierskapTest {
         every {
             klageRepository.hentMetadataForDigisosId(digisosId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
         } returns listOf(metadata)
+        every { klageRepository.slettAlleMetadata(any(), any()) } returns 1
     }
 
     @AfterEach
@@ -72,8 +73,10 @@ internal class KlageDraftServiceEierskapTest {
             service.deleteDraft(klageId, digisosId)
 
             coVerify(exactly = 0) { fiksService.getSoknad(any()) }
-            verify(exactly = 1) { klageRepository.updateKlage(klageId, "Tekst") }
-            verify(exactly = 1) { klageRepository.delete(klageId) }
+            verify(exactly = 1) {
+                klageRepository.updateKlage(klageId, "Tekst", listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+            }
+            verify(exactly = 1) { klageRepository.slettAlleMetadata(listOf(klageId), UTKASTSTATUSER) }
         }
 
     @Test
@@ -109,7 +112,7 @@ internal class KlageDraftServiceEierskapTest {
 
             assertThrows<TilgangskontrollException> { service.updateDraft(klageId, digisosId, "Ny tekst") }
 
-            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any(), any()) }
         }
 
     @Test
@@ -117,7 +120,7 @@ internal class KlageDraftServiceEierskapTest {
         runTest {
             assertThrows<NotFoundException> { service.updateDraft(klageId, UUID.randomUUID(), "Ny tekst") }
 
-            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any(), any()) }
         }
 
     @Test
@@ -127,7 +130,55 @@ internal class KlageDraftServiceEierskapTest {
 
             assertThrows<TilgangskontrollException> { service.deleteDraft(klageId, digisosId) }
 
-            verify(exactly = 0) { klageRepository.delete(any()) }
+            verify(exactly = 0) { klageRepository.slettAlleMetadata(any(), any()) }
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `oppdatering av utkast sender forventede statuser uten separat statusoppslag`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status)
+
+            service.updateDraft(klageId, digisosId, "Ny tekst")
+
+            verify(exactly = 1) { klageRepository.getMetadata(klageId) }
+            verify(exactly = 1) {
+                klageRepository.updateKlage(klageId, "Ny tekst", listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+            }
+        }
+
+    @Test
+    fun `statuskonflikt ved oppdatering av utkast videreformidles`() =
+        runTest {
+            val feil = IllegalStateException("Status er endret")
+            every {
+                klageRepository.updateKlage(klageId, "Ny tekst", listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+            } throws feil
+
+            assertThat(assertThrows<IllegalStateException> { service.updateDraft(klageId, digisosId, "Ny tekst") })
+                .hasMessage(feil.message)
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `markering som sendt sender forventede statuser uten separat statusoppslag`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status)
+
+            service.setStatusSendt(klageId, digisosId)
+
+            verify(exactly = 1) { klageRepository.getMetadata(klageId) }
+            verify(exactly = 1) { klageRepository.markAsSent(klageId, any(), UTKASTSTATUSER) }
+        }
+
+    @Test
+    fun `statuskonflikt ved markering som sendt videreformidles`() =
+        runTest {
+            val feil = IllegalStateException("Status er endret")
+            every { klageRepository.markAsSent(klageId, any(), UTKASTSTATUSER) } throws feil
+
+            assertThat(assertThrows<IllegalStateException> { service.setStatusSendt(klageId, digisosId) })
+                .hasMessage(feil.message)
         }
 
     @Test
@@ -135,15 +186,27 @@ internal class KlageDraftServiceEierskapTest {
         runTest {
             assertThrows<NotFoundException> { service.deleteDraft(klageId, UUID.randomUUID()) }
 
-            verify(exactly = 0) { klageRepository.delete(any()) }
+            verify(exactly = 0) { klageRepository.slettAlleMetadata(any(), any()) }
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `eier far slette utkast uten separat statusoppslag`(status: KlageStatus) =
+        runTest {
+            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status)
+
+            service.deleteDraft(klageId, digisosId)
+
+            verify(exactly = 1) { klageRepository.getMetadata(klageId) }
+            verify(exactly = 1) { klageRepository.slettAlleMetadata(listOf(klageId), UTKASTSTATUSER) }
         }
 
     @Test
-    fun `eier far slette utkast`() =
+    fun `sletting feiler naar klagen ikke lenger har utkaststatus`() =
         runTest {
-            service.deleteDraft(klageId, digisosId)
+            every { klageRepository.slettAlleMetadata(listOf(klageId), UTKASTSTATUSER) } returns 0
 
-            verify(exactly = 1) { klageRepository.delete(klageId) }
+            assertThrows<IllegalStateException> { service.deleteDraft(klageId, digisosId) }
         }
 
     @Test
@@ -162,7 +225,7 @@ internal class KlageDraftServiceEierskapTest {
             assertThrows<TilgangskontrollException> { service.setStatusSendt(klageId, digisosId) }
             assertThrows<TilgangskontrollException> { service.setStatusFeilet(klageId, digisosId) }
 
-            verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
+            verify(exactly = 0) { klageRepository.markAsSent(any(), any(), any()) }
             verify(exactly = 0) { klageRepository.updateStatus(any(), any(), any()) }
         }
 
@@ -214,9 +277,9 @@ internal class KlageDraftServiceEierskapTest {
             assertThrows<IllegalStateException> { service.setStatusSendt(klageId, digisosId) }
             assertThrows<IllegalStateException> { service.setStatusFeilet(klageId, digisosId) }
 
-            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
-            verify(exactly = 0) { klageRepository.delete(any()) }
-            verify(exactly = 0) { klageRepository.markAsSent(any(), any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any(), any()) }
+            verify(exactly = 0) { klageRepository.slettAlleMetadata(any(), any()) }
+            verify(exactly = 0) { klageRepository.markAsSent(any(), any(), any()) }
             verify(exactly = 0) { klageRepository.updateStatus(any(), any(), any()) }
         }
 
@@ -265,11 +328,12 @@ internal class KlageDraftServiceEierskapTest {
             assertThrows<IllegalStateException> { service.deleteDraft(klageId, digisosId) }
 
             verify(exactly = 0) { klageRepository.getKlage(any()) }
-            verify(exactly = 0) { klageRepository.updateKlage(any(), any()) }
-            verify(exactly = 0) { klageRepository.delete(any()) }
+            verify(exactly = 0) { klageRepository.updateKlage(any(), any(), any()) }
+            verify(exactly = 0) { klageRepository.slettAlleMetadata(any(), any()) }
         }
 
     private companion object {
+        val UTKASTSTATUSER = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
         const val PERSON_ID = "11111111111"
         const val ANNEN_PERSON_ID = "22222222222"
     }

@@ -87,10 +87,10 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ): Pair<KlageMetadata, Klage>? {
         val utkast = verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(
-            klageId,
-            listOf(OPPRETTET, INNSENDING_FEILET),
-        )
+        val status = utkast.first.status
+        check(status in listOf(OPPRETTET, INNSENDING_FEILET)) {
+            "Klage (klageId=$klageId) har status $status. Forventet status ${listOf(OPPRETTET, INNSENDING_FEILET)}"
+        }
         return utkast
     }
 
@@ -116,8 +116,7 @@ class KlageDraftServiceImpl(
         begrunnelse: String,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
-        runQuery { klageRepository.updateKlage(klageId, begrunnelse) }
+        runQuery { klageRepository.updateKlage(klageId, begrunnelse, listOf(OPPRETTET, INNSENDING_FEILET)) }
     }
 
     override suspend fun deleteDraft(
@@ -125,8 +124,8 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
-        runQuery { klageRepository.delete(klageId) }
+        val slettet = runQuery { klageRepository.slettAlleMetadata(listOf(klageId), listOf(OPPRETTET, INNSENDING_FEILET)) }
+        check(slettet == 1) { "Fant ikke klage (klageId=$klageId) med forventet status som skulle slettes" }
     }
 
     override suspend fun setStatusSendt(
@@ -134,8 +133,9 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
-        runQuery { klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis()) }
+        runQuery {
+            klageRepository.markAsSent(klageId, TimestampUtil.nowWithMillis(), listOf(OPPRETTET, INNSENDING_FEILET))
+        }
     }
 
     override suspend fun setStatusFeilet(
@@ -143,7 +143,6 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
     ) {
         verifiserEierskapForKlageId(klageId, digisosId)
-        verifiserKlageStatus(klageId, listOf(OPPRETTET, INNSENDING_FEILET))
         runQuery {
             klageRepository.updateStatus(klageId, INNSENDING_FEILET, listOf(OPPRETTET, INNSENDING_FEILET))
         }
@@ -188,18 +187,6 @@ class KlageDraftServiceImpl(
                 throw TilgangskontrollException("Bruker har ikke tilgang til klage(r) for digisosId=$digisosId")
             }
         }
-    }
-
-    private suspend fun verifiserKlageStatus(
-        klageId: UUID,
-        forventedeStatuser: List<KlageStatus>,
-    ) {
-        runQuery { klageRepository.getMetadata(klageId) }
-            ?.also { metadata ->
-                check(metadata.status in forventedeStatuser) {
-                    "Klage (klageId=$klageId) har status ${metadata.status}. Forventet status $forventedeStatuser"
-                }
-            } ?: throw NotFoundException("Fant ikke klage med klageId=$klageId")
     }
 
     private suspend fun <T> runInTransaction(block: () -> T): T =

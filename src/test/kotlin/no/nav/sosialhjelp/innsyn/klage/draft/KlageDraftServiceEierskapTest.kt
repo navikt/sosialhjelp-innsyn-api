@@ -88,6 +88,25 @@ internal class KlageDraftServiceEierskapTest {
         }
 
     @Test
+    fun `oppslag per vedtak krever riktig eier`() =
+        runTest {
+            every { klageRepository.hentAapentUtkastForVedtak(digisosId, metadata.vedtakFilreferanseId) } returns metadata
+            assertThat(service.getDraftForVedtak(digisosId, metadata.vedtakFilreferanseId))
+                .isEqualTo(metadata to Klage(klageId, PERSON_ID, "Begrunnelse"))
+            coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
+            assertThrows<TilgangskontrollException> { service.getDraftForVedtak(digisosId, metadata.vedtakFilreferanseId) }
+            coVerify(exactly = 0) { fiksService.getSoknad(any()) }
+        }
+
+    @Test
+    fun `oppslag per vedtak returnerer null for ukjent kombinasjon`() =
+        runTest {
+            every { klageRepository.hentAapentUtkastForVedtak(digisosId, metadata.vedtakFilreferanseId) } returns null
+            assertThat(service.getDraftForVedtak(digisosId, metadata.vedtakFilreferanseId)).isNull()
+            verify(exactly = 0) { klageRepository.getKlage(any()) }
+        }
+
+    @Test
     fun `annen bruker far ikke hente utkast`() =
         runTest {
             coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID

@@ -3,7 +3,6 @@ package no.nav.sosialhjelp.innsyn.klage
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
-import no.nav.sosialhjelp.innsyn.app.exceptions.NotFoundException
 import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftUseCaseHandler
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
@@ -28,32 +27,16 @@ class KlageController(
     private val tilgangskontroll: TilgangskontrollService,
     private val klageDraftUseCaseHandler: KlageDraftUseCaseHandler,
 ) {
-    @PostMapping("/{fiksDigisosId}/klage/{vedtakId}/opprett")
-    suspend fun createDraft(
+    @PostMapping("/{fiksDigisosId}/klage/{vedtakId}/utkast")
+    suspend fun getOrCreateDraft(
         @PathVariable fiksDigisosId: UUID,
         @PathVariable vedtakId: UUID,
-    ): OpprettetKlageDto {
-        // TODO interceptor?
-        tilgangskontroll.sjekkTilgang()
-
-        return klageDraftUseCaseHandler
-            .createKlage(
-                digisosId = fiksDigisosId,
-                vedtakId = vedtakId,
-            ).toOpprettetKlageDto()
-    }
-
-    @PostMapping("/{fiksDigisosId}/klage/{klageId}/utkast")
-    suspend fun getDraft(
-        @PathVariable fiksDigisosId: UUID,
-        @PathVariable klageId: UUID,
     ): KlageUtkastDto {
         tilgangskontroll.sjekkTilgang()
 
         return klageDraftUseCaseHandler
-            .getDraft(klageId = klageId, digisosId = fiksDigisosId)
-            ?.toKlageUtkastDto()
-            ?: throw NotFoundException("Fant ikke klage med id $klageId")
+            .getOrCreateDraft(digisosId = fiksDigisosId, vedtakId = vedtakId)
+            .toKlageUtkastDto()
     }
 
     @GetMapping("/{fiksDigisosId}/klage/utkast")
@@ -188,14 +171,6 @@ private fun Pair<KlageMetadata, Klage?>.toKlageUtkastDto(): KlageUtkastDto {
     }
 }
 
-private fun KlageMetadata.toOpprettetKlageDto() =
-    OpprettetKlageDto(
-        klageId = this.klageId,
-        vedtakId = this.vedtakFilreferanseId,
-        fiksDigisosId = this.digisosId,
-        opprettet = this.opprettet,
-    )
-
 data class KlageUtkastDto(
     val klageId: UUID,
     val vedtakId: UUID,
@@ -247,11 +222,4 @@ data class EttersendelseDto(
     val navEksternRefId: UUID,
     val vedlegg: List<VedleggResponse> = emptyList(),
     val timestampSendt: Long,
-)
-
-data class OpprettetKlageDto(
-    val klageId: UUID,
-    val vedtakId: UUID,
-    val fiksDigisosId: UUID,
-    val opprettet: LocalDateTime,
 )

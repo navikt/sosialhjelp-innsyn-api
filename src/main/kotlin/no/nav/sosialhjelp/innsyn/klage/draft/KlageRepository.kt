@@ -163,6 +163,23 @@ class KlageRepository(
             .optional()
             .orElse(null)
 
+    fun hentAapentUtkastForVedtak(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): KlageMetadata? =
+        jdbcClient
+            .sql(
+                """
+                SELECT * FROM klage_metadata
+                WHERE digisos_id = :digisosId AND vedtak_filreferanse_id = :vedtakId
+                  AND status IN ('OPPRETTET', 'INNSENDING_FEILET')
+                """.trimIndent(),
+            ).param("digisosId", digisosId)
+            .param("vedtakId", vedtakId)
+            .query(KlageMetadataRowMapper)
+            .optional()
+            .orElse(null)
+
     fun hentMetadataForDigisosId(
         digisosId: UUID,
         statuser: List<KlageStatus>,

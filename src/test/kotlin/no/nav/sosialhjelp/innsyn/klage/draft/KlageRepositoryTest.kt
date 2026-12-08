@@ -8,6 +8,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
@@ -85,16 +86,23 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `oppretter unike klager for samme vedtak`() {
+    fun `hindrer flere apne utkast for samme sak og vedtak`() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
 
         val forsteKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
-        val andreKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
-
-        assertThat(andreKlageId).isNotEqualTo(forsteKlageId)
-        assertThat(klageRepository.hentMetadataForVedtakId(vedtakId).map { it.klageId })
-            .containsExactlyInAnyOrder(forsteKlageId, andreKlageId)
+        assertThrows<DuplicateKeyException> {
+            klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        }
+        assertThat(klageRepository.hentAapentUtkastForVedtak(digisosId, vedtakId)?.klageId).isEqualTo(forsteKlageId)
+        assertThat(klageRepository.hentAapentUtkastForVedtak(UUID.randomUUID(), vedtakId)).isNull()
+        assertThat(klageRepository.hentAapentUtkastForVedtak(digisosId, UUID.randomUUID())).isNull()
+        klageRepository.updateStatus(forsteKlageId, KlageStatus.INNSENDING_FEILET, listOf(KlageStatus.OPPRETTET))
+        assertThat(klageRepository.hentAapentUtkastForVedtak(digisosId, vedtakId)?.klageId).isEqualTo(forsteKlageId)
+        klageRepository.markAsSent(forsteKlageId, TimestampUtil.nowWithMillis(), listOf(KlageStatus.INNSENDING_FEILET))
+        assertThat(klageRepository.hentAapentUtkastForVedtak(digisosId, vedtakId)).isNull()
+        assertThat(klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST))
+            .isNotEqualTo(forsteKlageId)
     }
 
     @Test
@@ -469,6 +477,20 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
                 .query(String::class.java)
                 .list()
                 .joinToString("\n")
+        val utkastPlan =
+            jdbcClient
+                .sql(
+                    """
+                    EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
+                    SELECT * FROM klage_metadata
+                    WHERE digisos_id = :digisosId AND vedtak_filreferanse_id = :vedtakId
+                      AND status IN ('OPPRETTET', 'INNSENDING_FEILET')
+                    """.trimIndent(),
+                ).param("digisosId", metadata.digisosId)
+                .param("vedtakId", metadata.vedtakFilreferanseId)
+                .query(String::class.java)
+                .list()
+                .joinToString("\n")
 
         assertThat(sakPlan)
             .contains("Index Scan using idx_klage_metadata_digisos_id_opprettet")
@@ -476,6 +498,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(vedtakPlan)
             .contains("Index Scan using idx_klage_metadata_vedtak_filreferanse_id_opprettet")
             .doesNotContain("Sort ")
+        assertThat(utkastPlan).contains("idx_klage_metadata_digisos_id_vedtak_id_open")
     }
 
     @Test
@@ -483,7 +506,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
         val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
-        val annenKlageId = klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        val annenKlageId = klageRepository.createKlageMetadata(digisosId, UUID.randomUUID(), KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
         lagreBegrunnelse(klageId)
         lagreBegrunnelse(annenKlageId)
         val annenMetadata = klageRepository.getMetadata(annenKlageId)

@@ -23,7 +23,6 @@ import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KlageInput
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.klage.KlageUtkastDto
-import no.nav.sosialhjelp.innsyn.klage.OpprettetKlageDto
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
@@ -123,6 +122,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     ),
             )
         coEvery { eventService.createModel(any()) } returns model
+        coEvery { eventService.createSaksoversiktModel(any()) } returns model
         coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommuneInfo()
         coEvery { pdlClient.getPerson(any()) } returns createPdlPerson()
         coEvery { uploadClient.getVedleggJson(any(), any()) } returns JsonVedleggSpesifikasjon()
@@ -137,6 +137,47 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .param("digisosId", digisosId)
             .update()
         (unleash as FakeUnleash).enableAll()
+    }
+
+    @Test
+    fun `vedtak viser utkast kun mens klagen er aapen`() {
+        fun assertFlag(expected: Boolean) {
+            doGet("/api/v1/innsyn/{digisosId}/saksStatus", listOf(digisosId))
+                .expectStatus()
+                .isOk
+                .expectBody()
+                .jsonPath("$[0].vedtak[0].hasKlageUtkast")
+                .isEqualTo(expected)
+                .jsonPath("$[0].vedtak[1].hasKlageUtkast")
+                .isEqualTo(false)
+            doGet("/api/v1/innsyn/sak/{digisosId}/detaljer", listOf(digisosId))
+                .expectStatus()
+                .isOk
+                .expectBody()
+                .jsonPath("$.saker[0].vedtak[0].hasKlageUtkast")
+                .isEqualTo(expected)
+                .jsonPath("$.saker[0].vedtak[1].hasKlageUtkast")
+                .isEqualTo(false)
+        }
+
+        assertFlag(false)
+        val draft = createDraft()
+        assertFlag(true)
+        updateDraft(draft.klageId, "Uenig")
+        post("/${draft.klageId}/send").expectStatus().isOk
+        assertFlag(false)
+    }
+
+    @Test
+    fun `slettet utkast vises ikke paa vedtak`() {
+        val draft = createDraft()
+        post("/${draft.klageId}/slett").expectStatus().isOk
+        doGet("/api/v1/innsyn/{digisosId}/saksStatus", listOf(digisosId))
+            .expectStatus()
+            .isOk
+            .expectBody()
+            .jsonPath("$[0].vedtak[0].hasKlageUtkast")
+            .isEqualTo(false)
     }
 
     @Test
@@ -165,7 +206,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
-        post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
+        assertThat(getDraftByVedtak(vedtakId).klageId).isNotEqualTo(opprettet.klageId)
     }
 
     @Test
@@ -294,24 +335,26 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
 
     @Test
     fun `opprettelse for ukjent vedtak gir 400 uten aa lagre metadata eller klage`() {
-        post("/${UUID.randomUUID()}/opprett").expectStatus().isBadRequest
+        post("/${UUID.randomUUID()}/utkast").expectStatus().isBadRequest
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
     }
 
     @Test
-    fun `opprettelse med eksisterende utkast for vedtak gir 400 og beholder utkastet uendret`() {
+    fun `eksisterende utkast returneres uendret`() {
         val opprettet = createDraft()
         updateDraft(opprettet.klageId, "Lagret begrunnelse")
         val metadata = metadataRows().single()
 
-        post("/$vedtakId/opprett")
+        post("/$vedtakId/utkast")
             .expectStatus()
-            .isBadRequest
+            .isOk
             .expectBody()
-            .jsonPath("$.type")
-            .isEqualTo("klage_ikke_tilgjengelig")
+            .jsonPath("$.klageId")
+            .isEqualTo(opprettet.klageId.toString())
+            .jsonPath("$.begrunnelse")
+            .isEqualTo("Lagret begrunnelse")
 
         assertThat(metadataRows()).containsExactly(metadata)
         assertThat(klageRowsForSak()).containsExactly(Klage(opprettet.klageId, personId, "Lagret begrunnelse"))
@@ -324,7 +367,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         coEvery { fiksKlageClient.hentKlager(digisosId) } returns
             listOf(createFiksKlageDto(UUID.randomUUID(), vedtakId, digisosId))
 
-        post("/$vedtakId/opprett")
+        post("/$vedtakId/utkast")
             .expectStatus()
             .isBadRequest
             .expectBody()
@@ -356,7 +399,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
-        post("/${opprettet.klageId}/utkast").expectStatus().isNotFound
+        post("/$vedtakId/utkast").expectStatus().isBadRequest
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
@@ -411,7 +454,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .expectBody()
             .jsonPath("$.kanSendeKlage")
             .isEqualTo(false)
-        post("/$vedtakId/opprett").expectStatus().isForbidden
+        post("/$vedtakId/utkast").expectStatus().isForbidden
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
@@ -421,20 +464,20 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     fun `deaktivert mottak gir 503 ved opprettelse og ingen databaserader`() {
         coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommuneInfo(kanMottaSoknader = false)
 
-        post("/$vedtakId/opprett").expectStatus().isEqualTo(503)
+        post("/$vedtakId/utkast").expectStatus().isEqualTo(503)
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
     }
 
     @Test
-    fun `henting av ukjent utkast gir 404 uten aa opprette databaserader`() {
-        val klageId = UUID.randomUUID()
+    fun `ukjent vedtak gir 400 uten aa opprette databaserader`() {
+        val ukjentVedtakId = UUID.randomUUID()
 
-        post("/$klageId/utkast").expectStatus().isNotFound
+        post("/$ukjentVedtakId/utkast").expectStatus().isBadRequest
 
         assertThat(metadataRows()).isEmpty()
-        assertThat(klageRows(klageId)).isEmpty()
+        assertThat(klageRowsForSak()).isEmpty()
     }
 
     @Test
@@ -533,18 +576,17 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             assertThat(klageRows(opprettet.klageId)).containsExactly(klage)
         }
 
-    private fun createDraft(vedtakId: UUID = this.vedtakId): OpprettetKlageDto {
+    private fun createDraft(vedtakId: UUID = this.vedtakId): KlageUtkastDto {
         val forOpprettelse = TimestampUtil.nowWithMillis()
         val opprettet =
             requireNotNull(
-                post("/$vedtakId/opprett")
+                post("/$vedtakId/utkast")
                     .expectStatus()
                     .isOk
-                    .expectBody<OpprettetKlageDto>()
+                    .expectBody<KlageUtkastDto>()
                     .returnResult()
                     .responseBody,
             )
-        assertThat(opprettet.fiksDigisosId).isEqualTo(digisosId)
         assertThat(opprettet.vedtakId).isEqualTo(vedtakId)
         assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowWithMillis())
         val lagret = metadataRows().single { it.klageId == opprettet.klageId }
@@ -573,8 +615,11 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     private fun getDraft(klageId: UUID): KlageUtkastDto =
+        getDraftByVedtak(metadataRows().single { it.klageId == klageId }.vedtakFilreferanseId)
+
+    private fun getDraftByVedtak(vedtakId: UUID): KlageUtkastDto =
         requireNotNull(
-            post("/$klageId/utkast")
+            post("/$vedtakId/utkast")
                 .expectStatus()
                 .isOk
                 .expectBody(KlageUtkastDto::class.java)

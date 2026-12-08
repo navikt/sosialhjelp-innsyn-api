@@ -12,17 +12,21 @@ import no.nav.sosialhjelp.innsyn.domain.SaksStatus
 import no.nav.sosialhjelp.innsyn.domain.UtfallVedtak
 import no.nav.sosialhjelp.innsyn.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftService
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
+import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 internal class SaksStatusServiceTest {
     private val eventService: EventService = mockk()
     private val fiksService: FiksService = mockk()
 
-    private val service = SaksStatusService(eventService, fiksService)
+    private val klageDraftService: KlageDraftService = mockk()
+    private val service = SaksStatusService(eventService, fiksService, klageDraftService)
 
     private val tittel = "tittel"
     private val referanse = "referanse"
@@ -37,6 +41,34 @@ internal class SaksStatusServiceTest {
 
         coEvery { fiksService.getSoknad(any()) } returns mockDigisosSak
     }
+
+    @Test
+    fun `vedtak viser bare utkast for riktig vedtak`() =
+        runTest {
+            val digisosId = UUID.randomUUID()
+            val vedtakId = UUID.randomUUID()
+            val otherId = UUID.randomUUID()
+            val model = InternalDigisosSoker(fiksDigisosId = digisosId.toString())
+            model.saker.add(
+                Sak(
+                    "sak",
+                    SaksStatus.FERDIGBEHANDLET,
+                    tittel,
+                    mutableListOf(
+                        vedtakId,
+                        otherId,
+                    ).map { Vedtak(it.toString(), "sak", "ref", null, "url", LocalDate.now()) }.toMutableList(),
+                    mutableListOf(),
+                ),
+            )
+            val metadata: KlageMetadata = mockk()
+            io.mockk.every { metadata.vedtakFilreferanseId } returns vedtakId
+            coEvery { eventService.createModel(any()) } returns model
+            coEvery { klageDraftService.getOpenDrafts(digisosId) } returns listOf(metadata)
+
+            assertThat(service.hentSaksStatuser(digisosId.toString()).single().vedtak.map { it.hasKlageUtkast })
+                .containsExactly(true, false)
+        }
 
     @Test
     fun `vedtak viser om vedtaksreferanse finnes`() =

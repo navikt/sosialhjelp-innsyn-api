@@ -30,4 +30,5 @@ data class VedtakDto(
     var vedtaksFilUrl: String,
     var dato: LocalDate,
     val kanKlage: Boolean,
+    val hasKlageUtkast: Boolean = false,
 )

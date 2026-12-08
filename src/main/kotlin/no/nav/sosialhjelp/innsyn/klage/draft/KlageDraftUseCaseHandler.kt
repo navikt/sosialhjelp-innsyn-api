@@ -1,11 +1,14 @@
 package no.nav.sosialhjelp.innsyn.klage.draft
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.KlageIkkeTilgjengeligException
 import no.nav.sosialhjelp.innsyn.klage.KlageMetricsService
 import no.nav.sosialhjelp.innsyn.klage.KlageService
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneService
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Component
 import java.util.UUID
 
@@ -17,10 +20,11 @@ class KlageDraftUseCaseHandler(
     private val klageService: KlageService,
     private val metricsService: KlageMetricsService,
 ) {
-    suspend fun createKlage(
+    suspend fun getOrCreateDraft(
         digisosId: UUID,
         vedtakId: UUID,
-    ): KlageMetadata {
+    ): Pair<KlageMetadata, Klage> {
+        klageDraftService.getDraftForVedtak(digisosId, vedtakId)?.let { return it }
         kommuneService.validerMottakOgInnsynForKommune(digisosId)
 
         if (!klageTilgangService.kanSendeKlage(digisosId)) {
@@ -30,15 +34,17 @@ class KlageDraftUseCaseHandler(
         validerIngenKlageForVedtak(digisosId, vedtakId)
 
         return runCatching { klageDraftService.createKlage(digisosId, vedtakId) }
-            .onFailure { metricsService.registerKlageOpprettet(false) }
             .onSuccess { metricsService.registerKlageOpprettet(true) }
-            .getOrThrow()
+            .getOrElse {
+                currentCoroutineContext().ensureActive()
+                if (it is DuplicateKeyException) {
+                    klageDraftService.getDraftForVedtak(digisosId, vedtakId) ?: throw it
+                } else {
+                    metricsService.registerKlageOpprettet(false)
+                    throw it
+                }
+            }
     }
-
-    suspend fun getDraft(
-        klageId: UUID,
-        digisosId: UUID,
-    ): Pair<KlageMetadata, Klage>? = klageDraftService.getDraft(klageId, digisosId)
 
     suspend fun getOpenDrafts(digisosId: UUID): List<KlageMetadata> = klageDraftService.getOpenDrafts(digisosId)
 

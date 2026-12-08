@@ -7,7 +7,6 @@ import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KLAGEFRIST_UKER
-import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.INNSENDING_FEILET
@@ -22,7 +21,12 @@ interface KlageDraftService {
     suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
-    ): KlageMetadata
+    ): Pair<KlageMetadata, Klage>
+
+    suspend fun getDraftForVedtak(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): Pair<KlageMetadata, Klage>?
 
     suspend fun getDraft(
         klageId: UUID,
@@ -63,9 +67,7 @@ class KlageDraftServiceImpl(
     override suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
-    ): KlageMetadata {
-        validerVedtakHarIngenKlage(digisosId, vedtakId)
-
+    ): Pair<KlageMetadata, Klage> {
         val digisosSak = fiksService.getSoknad(digisosId.toString())
         val model = eventService.createModel(digisosSak)
         val vedtak =
@@ -78,7 +80,23 @@ class KlageDraftServiceImpl(
         return runInTransaction {
             val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, digisosSak.kommunenummer, digitalKlagefrist)
             klageRepository.createKlage(klageId, personId)
-            klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
+            val metadata = klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
+            metadata to Klage(klageId, personId, null)
+        }
+    }
+
+    override suspend fun getDraftForVedtak(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): Pair<KlageMetadata, Klage>? {
+        val brukerId = personId()
+        return runQuery {
+            val metadata = klageRepository.hentAapentUtkastForVedtak(digisosId, vedtakId) ?: return@runQuery null
+            val klage = checkNotNull(klageRepository.getKlage(metadata.klageId)) { "Aktiv klage mangler klageinnhold" }
+            if (klage.personId != brukerId) {
+                throw TilgangskontrollException("Bruker har ikke tilgang til klage med klageId=${metadata.klageId}")
+            }
+            metadata to klage
         }
     }
 
@@ -145,15 +163,6 @@ class KlageDraftServiceImpl(
         verifiserEierskapForKlageId(klageId, digisosId)
         runQuery {
             klageRepository.updateStatus(klageId, INNSENDING_FEILET, listOf(OPPRETTET, INNSENDING_FEILET))
-        }
-    }
-
-    private suspend fun validerVedtakHarIngenKlage(
-        digisosId: UUID,
-        vedtakId: UUID,
-    ) {
-        getOpenDrafts(digisosId).find { it.vedtakFilreferanseId == vedtakId }?.let {
-            throw KlageFinnesAlleredeException("Det finnes allerede et klageutkast for vedtak $vedtakId med klageId ${it.klageId}")
         }
     }
 

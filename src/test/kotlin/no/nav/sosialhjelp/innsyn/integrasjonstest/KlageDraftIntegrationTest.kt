@@ -94,7 +94,9 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     @BeforeEach
     fun setUpDraft() {
         (unleash as FakeUnleash).enableAll()
-        coEvery { fiksService.getSoknad(digisosId.toString()) } returns createDigisosSak(digisosId)
+        val digisosSak = createDigisosSak(digisosId)
+        every { digisosSak.originalSoknadNAV } returns null
+        coEvery { fiksService.getSoknad(digisosId.toString()) } returns digisosSak
         model =
             InternalDigisosSoker(
                 fiksDigisosId = digisosId.toString(),

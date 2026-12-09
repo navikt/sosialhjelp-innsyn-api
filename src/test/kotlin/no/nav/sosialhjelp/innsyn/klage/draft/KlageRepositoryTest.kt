@@ -578,7 +578,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     @EnumSource(KlageStatus::class)
     fun `sletter bare valgte metadata med status tillatt av kalleren`(status: KlageStatus) {
         val metadata = nyMetadata().copy(status = status, sendt = TimestampUtil.nowWithMillis())
-        val annenMetadata = metadata.copy(klageId = UUID.randomUUID())
+        val annenMetadata = metadata.copy(klageId = UUID.randomUUID(), vedtakFilreferanseId = UUID.randomUUID())
         listOf(metadata, annenMetadata).forEach {
             lagreMetadata(it)
             lagreBegrunnelse(it.klageId)

@@ -3,7 +3,9 @@ package no.nav.sosialhjelp.innsyn.klage.draft
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Repository
@@ -17,7 +19,7 @@ class KlageRepository(
         digitalKlagefrist: LocalDateTime,
     ): UUID {
         val klageId = UUID.randomUUID()
-        val created = TimestampUtil.nowWithMillis()
+        val created = TimestampUtil.nowInstantWithMillis().atOffset(ZoneOffset.UTC)
         val status = KlageStatus.OPPRETTET
 
         jdbcClient
@@ -48,8 +50,8 @@ class KlageRepository(
         jdbcClient
             .sql(
                 """
-                INSERT INTO klage (id, person_id, begrunnelse)
-                SELECT klage_id, :personId, :begrunnelse FROM klage_metadata
+                INSERT INTO klage (id, person_id, begrunnelse, sist_oppdatert)
+                SELECT klage_id, :personId, :begrunnelse, :sistOppdatert FROM klage_metadata
                 WHERE klage_id = :klageId AND status = :status
                 """.trimIndent(),
             ).params(
@@ -57,6 +59,7 @@ class KlageRepository(
                     "klageId" to klageId,
                     "personId" to personId,
                     "begrunnelse" to null,
+                    "sistOppdatert" to TimestampUtil.nowInstantWithMillis().atOffset(ZoneOffset.UTC),
                     "status" to KlageStatus.OPPRETTET.name,
                 ),
             ).update()
@@ -73,7 +76,7 @@ class KlageRepository(
             .sql(
                 """
                 UPDATE klage
-                SET begrunnelse = :begrunnelse
+                SET begrunnelse = :begrunnelse, sist_oppdatert = :sistOppdatert
                 WHERE id = :klageId
                 AND EXISTS (
                     SELECT 1 FROM klage_metadata
@@ -84,6 +87,7 @@ class KlageRepository(
                 mapOf(
                     "klageId" to klageId,
                     "begrunnelse" to begrunnelse,
+                    "sistOppdatert" to TimestampUtil.nowInstantWithMillis().atOffset(ZoneOffset.UTC),
                     "forventedeStatuser" to forventedeStatuser.map { it.name },
                 ),
             ).update()
@@ -240,11 +244,11 @@ class KlageRepository(
             .query { rs, _ -> rs.getObject("klage_id", UUID::class.java) }
             .list()
 
-    fun slettMetadataMottattEldreEnn(dato: LocalDateTime): Int =
+    fun slettMetadataMottattEldreEnn(dato: Instant): Int =
         jdbcClient
             .sql("DELETE FROM klage_metadata WHERE status IN (:statuser) AND opprettet < :dato")
             .param("statuser", listOf(KlageStatus.MOTTATT_FSL.name, KlageStatus.MANUELT_KVITTERT_UT.name))
-            .param("dato", dato)
+            .param("dato", dato.atOffset(ZoneOffset.UTC))
             .update()
 
     fun hentAlleKlagerOpen(): List<KlageMetadata> =

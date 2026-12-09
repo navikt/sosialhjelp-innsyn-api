@@ -23,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 internal class KlageDraftServiceEierskapTest {
@@ -40,7 +41,7 @@ internal class KlageDraftServiceEierskapTest {
             UUID.randomUUID(),
             "1234",
             LocalDateTime.of(2026, 1, 30, 23, 59, 59),
-            LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+            LocalDateTime.of(2026, 1, 2, 3, 4, 5).toInstant(ZoneOffset.UTC),
             null,
             KlageStatus.OPPRETTET,
         )
@@ -51,8 +52,8 @@ internal class KlageDraftServiceEierskapTest {
         mockkObject(TokenUtils)
         coEvery { TokenUtils.getUserIdFromToken() } returns PERSON_ID
         every { klageRepository.getMetadata(klageId) } returns metadata
-        every { klageRepository.getKlage(klageId) } returns Klage(klageId, PERSON_ID, "Begrunnelse")
-        every { klageRepository.getKlager(listOf(klageId)) } returns listOf(Klage(klageId, PERSON_ID, "Begrunnelse"))
+        every { klageRepository.getKlage(klageId) } returns Klage(klageId, PERSON_ID, "Begrunnelse", metadata.opprettet)
+        every { klageRepository.getKlager(listOf(klageId)) } returns listOf(Klage(klageId, PERSON_ID, "Begrunnelse", metadata.opprettet))
         every {
             klageRepository.hentMetadataForDigisosId(digisosId, listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
         } returns listOf(metadata)
@@ -68,7 +69,7 @@ internal class KlageDraftServiceEierskapTest {
             coEvery { fiksService.getSoknad(digisosId.toString()) } throws TilgangskontrollException("Annen brukers sak")
 
             assertThat(service.getDraft(klageId, digisosId))
-                .isEqualTo(metadata to Klage(klageId, PERSON_ID, "Begrunnelse"))
+                .isEqualTo(metadata to Klage(klageId, PERSON_ID, "Begrunnelse", metadata.opprettet))
             service.updateDraft(klageId, digisosId, "Tekst")
             service.deleteDraft(klageId, digisosId)
 
@@ -92,7 +93,7 @@ internal class KlageDraftServiceEierskapTest {
         runTest {
             every { klageRepository.hentAapentUtkastForVedtak(digisosId, metadata.vedtakFilreferanseId) } returns metadata
             assertThat(service.getDraftForVedtak(digisosId, metadata.vedtakFilreferanseId))
-                .isEqualTo(metadata to Klage(klageId, PERSON_ID, "Begrunnelse"))
+                .isEqualTo(metadata to Klage(klageId, PERSON_ID, "Begrunnelse", metadata.opprettet))
             coEvery { TokenUtils.getUserIdFromToken() } returns ANNEN_PERSON_ID
             assertThrows<TilgangskontrollException> { service.getDraftForVedtak(digisosId, metadata.vedtakFilreferanseId) }
             coVerify(exactly = 0) { fiksService.getSoknad(any()) }
@@ -339,7 +340,8 @@ internal class KlageDraftServiceEierskapTest {
     @EnumSource(KlageStatus::class, names = ["MOTTATT_FSL", "MANUELT_KVITTERT_UT"])
     fun `avsluttet klage kan ikke brukes som utkast`(status: KlageStatus) =
         runTest {
-            every { klageRepository.getMetadata(klageId) } returns metadata.copy(status = status, sendt = metadata.opprettet)
+            every { klageRepository.getMetadata(klageId) } returns
+                metadata.copy(status = status, sendt = LocalDateTime.ofInstant(metadata.opprettet, ZoneOffset.UTC))
             every { klageRepository.getKlage(klageId) } returns null
 
             assertThrows<IllegalStateException> { service.getDraft(klageId, digisosId) }

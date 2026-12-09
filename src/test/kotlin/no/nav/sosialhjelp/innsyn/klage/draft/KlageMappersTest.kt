@@ -8,6 +8,8 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.sql.ResultSet
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 internal class KlageMappersTest {
@@ -26,7 +28,7 @@ internal class KlageMappersTest {
         every { rs.getObject("vedtak_filreferanse_id", UUID::class.java) } returns vedtakFilreferanseId
         every { rs.getString("kommunenummer") } returns "1234"
         every { rs.getObject("digital_klagefrist", LocalDateTime::class.java) } returns frist
-        every { rs.getObject("opprettet", LocalDateTime::class.java) } returns opprettet
+        every { rs.getObject("opprettet", OffsetDateTime::class.java) } returns opprettet.atOffset(ZoneOffset.UTC)
         every { rs.getObject("sendt", LocalDateTime::class.java) } returns sendt
         every { rs.getString("status") } returns status.name
 
@@ -34,7 +36,9 @@ internal class KlageMappersTest {
 
         assertThat(
             metadata,
-        ).isEqualTo(KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "1234", frist, opprettet, sendt, status))
+        ).isEqualTo(
+            KlageMetadata(klageId, digisosId, vedtakFilreferanseId, "1234", frist, opprettet.toInstant(ZoneOffset.UTC), sendt, status),
+        )
     }
 
     @Test
@@ -44,8 +48,10 @@ internal class KlageMappersTest {
         every { rs.getObject("id", UUID::class.java) } returns id
         every { rs.getString("person_id") } returns "personId"
         every { rs.getString("begrunnelse") } returns "Uenig i vedtaket"
+        val oppdatert = OffsetDateTime.parse("2026-01-02T03:04:05Z")
+        every { rs.getObject("sist_oppdatert", OffsetDateTime::class.java) } returns oppdatert
 
-        assertThat(KlageRowMapper.mapRow(rs, 0)).isEqualTo(Klage(id, "personId", "Uenig i vedtaket"))
+        assertThat(KlageRowMapper.mapRow(rs, 0)).isEqualTo(Klage(id, "personId", "Uenig i vedtaket", oppdatert.toInstant()))
     }
 
     @ParameterizedTest
@@ -55,7 +61,16 @@ internal class KlageMappersTest {
         val frist = opprettet.plusWeeks(4)
         val sendt = opprettet.plusMinutes(1).takeIf { status == KlageStatus.SENDT || status.erAvsluttet }
         val metadata =
-            KlageMetadata(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "1234", frist, opprettet, sendt, status)
+            KlageMetadata(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "1234",
+                frist,
+                opprettet.toInstant(ZoneOffset.UTC),
+                sendt,
+                status,
+            )
 
         assertThat(metadata.toSqlParams().keys)
             .containsExactlyInAnyOrder(
@@ -70,8 +85,8 @@ internal class KlageMappersTest {
             )
         assertThat(metadata.toSqlParams()["status"]).isEqualTo(status.name)
         assertThat(metadata.toSqlParams()["sendt"]).isEqualTo(sendt)
-        val klageParams = Klage(metadata.klageId, "personId", null).toSqlParams()
-        assertThat(klageParams.keys).containsExactlyInAnyOrder("id", "personId", "begrunnelse")
+        val klageParams = Klage(metadata.klageId, "personId", null, metadata.opprettet).toSqlParams()
+        assertThat(klageParams.keys).containsExactlyInAnyOrder("id", "personId", "begrunnelse", "sistOppdatert")
         assertThat(klageParams["personId"]).isEqualTo("personId")
     }
 }

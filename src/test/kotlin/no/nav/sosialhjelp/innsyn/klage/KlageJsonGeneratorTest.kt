@@ -94,7 +94,7 @@ class KlageJsonGeneratorTest {
     suspend fun `Utkast bruker ny saksreferanse ved innsending`() {
         val fiksDigisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
-        val klage = Klage(UUID.randomUUID(), "11111111111", "Dette er en klage")
+        val klage = Klage(UUID.randomUUID(), "11111111111", "Dette er en klage", java.time.Instant.EPOCH)
         coEvery { eventService.createModel(any()) } returns
             createModel(fiksDigisosId, vedtakId, enhetsnummer = "1234", nySakReferanse = "ny-saksreferanse")
 
@@ -108,7 +108,7 @@ class KlageJsonGeneratorTest {
     @Test
     suspend fun `Utkast avvises ved innsending naar vedtak ikke kan klages paa`() {
         val vedtakId = UUID.randomUUID()
-        val klage = Klage(UUID.randomUUID(), "11111111111", "Dette er en klage")
+        val klage = Klage(UUID.randomUUID(), "11111111111", "Dette er en klage", java.time.Instant.EPOCH)
         for (referanse in listOf(null, "", "  ")) {
             val model = createModel(vedtakFilreferanseId = vedtakId, nySakReferanse = referanse)
             assertThat(model.saker.single().vedtak.first().kanKlage).isFalse()

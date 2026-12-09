@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import java.time.LocalDateTime
+import java.time.Instant
 import java.util.UUID
 
 @RestController
@@ -160,13 +160,14 @@ class KlageController(
     }
 }
 
-private fun Pair<KlageMetadata, Klage?>.toKlageUtkastDto(): KlageUtkastDto {
+private fun Pair<KlageMetadata, Klage>.toKlageUtkastDto(): KlageUtkastDto {
     this.let { (metadata, klage) ->
         return KlageUtkastDto(
             klageId = metadata.klageId,
             vedtakId = metadata.vedtakFilreferanseId,
-            begrunnelse = klage?.begrunnelse,
+            begrunnelse = klage.begrunnelse,
             opprettet = metadata.opprettet,
+            sistOppdatert = klage.sistOppdatert,
         )
     }
 }
@@ -175,14 +176,15 @@ data class KlageUtkastDto(
     val klageId: UUID,
     val vedtakId: UUID,
     val begrunnelse: String?,
-    val opprettet: LocalDateTime,
+    val opprettet: Instant,
+    val sistOppdatert: Instant,
     val opplastedeVedlegg: List<VedleggResponse> = emptyList(),
 )
 
 data class KlageUtkastRef(
     val klageId: UUID,
     val vedtakId: UUID,
-    val opprettet: LocalDateTime,
+    val opprettet: Instant,
 )
 
 data class DocumentsForKlage(

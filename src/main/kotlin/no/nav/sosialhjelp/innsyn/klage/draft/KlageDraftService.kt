@@ -81,7 +81,8 @@ class KlageDraftServiceImpl(
             val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, digisosSak.kommunenummer, digitalKlagefrist)
             klageRepository.createKlage(klageId, personId)
             val metadata = klageRepository.getMetadata(klageId) ?: error("Fant ikke opprettet klage")
-            metadata to Klage(klageId, personId, null)
+            val klage = checkNotNull(klageRepository.getKlage(klageId)) { "Fant ikke opprettet klageinnhold" }
+            metadata to klage
         }
     }
 

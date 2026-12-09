@@ -162,6 +162,8 @@ object TimestampUtil {
 
     fun nowWithMillis(): LocalDateTime = ZonedDateTime.now(ZoneId.of(ZONE_STRING)).toLocalDateTime().truncatedTo(ChronoUnit.MILLIS)
 
+    fun nowInstantWithMillis(): Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+
     fun convertToOffsetDateTimeUTCString(localDateTime: LocalDateTime) = localDateTime.toUTCTimestampStringWithMillis()
 
     fun epochMillisToLocalDateTime(epochMillis: Long): LocalDateTime = convertInstantToLocalDateTime(Instant.ofEpochMilli(epochMillis))

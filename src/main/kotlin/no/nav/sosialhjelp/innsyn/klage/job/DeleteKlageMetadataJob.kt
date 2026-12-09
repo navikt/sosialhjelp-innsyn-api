@@ -6,7 +6,8 @@ import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
 import no.nav.sosialhjelp.innsyn.utils.logger
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 @Component
 class DeleteKlageMetadataJob(
@@ -18,15 +19,15 @@ class DeleteKlageMetadataJob(
         if (leaderElection.isLeader()) {
             logger.info("Starter jobb for sletting av klage-metadata eldre enn $ANTALL_DAGER_KLAGE_SENDT dager")
 
-            deleteKlageMetadataEldreEnn(TimestampUtil.nowWithMillis().minusDays(ANTALL_DAGER_KLAGE_SENDT))
+            deleteKlageMetadataEldreEnn(TimestampUtil.nowInstantWithMillis().minus(ANTALL_DAGER_KLAGE_SENDT, ChronoUnit.DAYS))
             deleteKlageMetadataEldreEnnKlageFrist()
-            deleteKlageUnderArbeidEldreEnn(TimestampUtil.nowWithMillis().minusDays(ANTALL_DAGER_MELLOMLAGRING))
+            deleteKlageUnderArbeidEldreEnn(TimestampUtil.nowInstantWithMillis().minus(ANTALL_DAGER_MELLOMLAGRING, ChronoUnit.DAYS))
 
             logger.info("Ferdig med jobb for sletting av klage-metadata eldre enn $ANTALL_DAGER_KLAGE_SENDT dager")
         }
     }
 
-    private suspend fun deleteKlageMetadataEldreEnn(dato: LocalDateTime) {
+    private suspend fun deleteKlageMetadataEldreEnn(dato: Instant) {
         klageJobService
             .slettMetadataEldreEnn(dato)
             .also { antall ->
@@ -48,7 +49,7 @@ class DeleteKlageMetadataJob(
             }
     }
 
-    private suspend fun deleteKlageUnderArbeidEldreEnn(dato: LocalDateTime) {
+    private suspend fun deleteKlageUnderArbeidEldreEnn(dato: Instant) {
         klageJobService
             .hentOpenKlager()
             .filter { open -> open.opprettet < dato }

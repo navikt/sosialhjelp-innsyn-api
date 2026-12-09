@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.dao.DuplicateKeyException
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 internal class KlageDraftUseCaseHandlerTest {
@@ -54,7 +55,7 @@ internal class KlageDraftUseCaseHandlerTest {
             vedtakId,
             "1234",
             LocalDateTime.of(2026, 2, 3, 23, 59, 59),
-            LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+            LocalDateTime.of(2026, 1, 2, 3, 4, 5).toInstant(ZoneOffset.UTC),
             null,
             KlageStatus.OPPRETTET,
         )
@@ -70,7 +71,7 @@ internal class KlageDraftUseCaseHandlerTest {
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true
             coEvery { klageService.hentKlageForVedtak(digisosId, vedtakId) } returns null
-            val utkast = metadata to Klage(klageId, "personId", null)
+            val utkast = metadata to Klage(klageId, "personId", null, metadata.opprettet)
             coEvery { klageDraftService.createKlage(digisosId, vedtakId) } returns utkast
             every { metricsService.registerKlageOpprettet(true) } just runs
 
@@ -186,7 +187,7 @@ internal class KlageDraftUseCaseHandlerTest {
     @ValueSource(strings = ["Uenig i vedtaket"])
     fun `henter utkast med lagret begrunnelse`(begrunnelse: String?) =
         runTest {
-            val utkast = metadata to Klage(klageId, "personId", begrunnelse)
+            val utkast = metadata to Klage(klageId, "personId", begrunnelse, metadata.opprettet)
             coEvery { klageDraftService.getDraftForVedtak(digisosId, vedtakId) } returns utkast
 
             assertThat(handler.getOrCreateDraft(digisosId, vedtakId)).isSameAs(utkast)
@@ -198,7 +199,7 @@ internal class KlageDraftUseCaseHandlerTest {
     @Test
     fun `samtidig opprettelse returnerer eksisterende utkast`() =
         runTest {
-            val utkast = metadata to Klage(klageId, "personId", "Lagret")
+            val utkast = metadata to Klage(klageId, "personId", "Lagret", metadata.opprettet)
             coEvery { klageDraftService.getDraftForVedtak(digisosId, vedtakId) } returnsMany listOf(null, utkast)
             coEvery { kommuneService.validerMottakOgInnsynForKommune(digisosId) } just runs
             coEvery { klageTilgangService.kanSendeKlage(digisosId) } returns true

@@ -7,7 +7,7 @@ import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.LocalDateTime
+import java.time.Instant
 import java.util.UUID
 
 interface KlageJobService {
@@ -22,7 +22,7 @@ interface KlageJobService {
         status: KlageStatus,
     )
 
-    suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int
+    suspend fun slettMetadataEldreEnn(dato: Instant): Int
 
     suspend fun slettKlager(
         klageIds: List<UUID>,
@@ -52,7 +52,7 @@ class KlageJobServiceImpl(
         }
     }
 
-    override suspend fun slettMetadataEldreEnn(dato: LocalDateTime): Int =
+    override suspend fun slettMetadataEldreEnn(dato: Instant): Int =
         runQuery {
             klageRepository.slettMetadataMottattEldreEnn(dato)
         }

@@ -21,7 +21,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 internal class DeleteKlageMetadataJobTest {
@@ -29,6 +32,7 @@ internal class DeleteKlageMetadataJobTest {
     private val leaderElection = mockk<LeaderElection>()
     private val job = DeleteKlageMetadataJob(klageJobService, leaderElection)
     private val naa = LocalDateTime.of(2026, 12, 7, 12, 0)
+    private val naaInstant = naa.atZone(ZoneId.of("Europe/Oslo")).toInstant()
     private val tillatteStatuser = listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET)
 
     @BeforeEach
@@ -36,6 +40,7 @@ internal class DeleteKlageMetadataJobTest {
         clearAllMocks()
         mockkObject(TimestampUtil)
         every { TimestampUtil.nowWithMillis() } returns naa
+        every { TimestampUtil.nowInstantWithMillis() } returns naaInstant
         coEvery { leaderElection.isLeader() } returns true
         coEvery { klageJobService.slettMetadataEldreEnn(any()) } returns 0
         coEvery { klageJobService.hentOpenKlager() } returns emptyList()
@@ -64,7 +69,7 @@ internal class DeleteKlageMetadataJobTest {
 
             coVerifySequence {
                 leaderElection.isLeader()
-                klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
+                klageJobService.slettMetadataEldreEnn(naaInstant.minus(30, ChronoUnit.DAYS))
                 klageJobService.hentOpenKlager()
                 klageJobService.slettKlager(emptyList(), tillatteStatuser)
                 klageJobService.hentOpenKlager()
@@ -86,7 +91,7 @@ internal class DeleteKlageMetadataJobTest {
 
             coVerifySequence {
                 leaderElection.isLeader()
-                klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
+                klageJobService.slettMetadataEldreEnn(naaInstant.minus(30, ChronoUnit.DAYS))
                 klageJobService.hentOpenKlager()
                 klageJobService.slettKlager(listOf(utlopt.klageId), tillatteStatuser)
                 klageJobService.hentOpenKlager()
@@ -98,7 +103,7 @@ internal class DeleteKlageMetadataJobTest {
     @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
     fun `sletter bare apne klager opprettet strengt for sju dagers datogrensen`(status: KlageStatus) =
         runTest {
-            val datogrense = naa.minusDays(7)
+            val datogrense = naaInstant.minus(7, ChronoUnit.DAYS)
             val eldre = metadata(status, opprettet = datogrense.minusNanos(1_000_000))
             val paaGrensen = metadata(status, opprettet = datogrense)
             val nyere = metadata(status, opprettet = datogrense.plusNanos(1_000_000))
@@ -108,7 +113,7 @@ internal class DeleteKlageMetadataJobTest {
 
             coVerifySequence {
                 leaderElection.isLeader()
-                klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
+                klageJobService.slettMetadataEldreEnn(naaInstant.minus(30, ChronoUnit.DAYS))
                 klageJobService.hentOpenKlager()
                 klageJobService.slettKlager(emptyList(), tillatteStatuser)
                 klageJobService.hentOpenKlager()
@@ -120,8 +125,8 @@ internal class DeleteKlageMetadataJobTest {
     fun `henter apne klager paa nytt etter sletting av utlopte klager`() =
         runTest {
             val utloptOgGammel =
-                metadata(KlageStatus.OPPRETTET, digitalKlagefrist = naa.minusDays(1), opprettet = naa.minusDays(8))
-            val gammel = metadata(KlageStatus.INNSENDING_FEILET, opprettet = naa.minusDays(8))
+                metadata(KlageStatus.OPPRETTET, digitalKlagefrist = naa.minusDays(1), opprettet = naaInstant.minus(8, ChronoUnit.DAYS))
+            val gammel = metadata(KlageStatus.INNSENDING_FEILET, opprettet = naaInstant.minus(8, ChronoUnit.DAYS))
             val ny = metadata(KlageStatus.OPPRETTET)
             coEvery { klageJobService.hentOpenKlager() } returnsMany
                 listOf(listOf(utloptOgGammel, gammel, ny), listOf(gammel, ny))
@@ -130,7 +135,7 @@ internal class DeleteKlageMetadataJobTest {
 
             coVerifySequence {
                 leaderElection.isLeader()
-                klageJobService.slettMetadataEldreEnn(naa.minusDays(30))
+                klageJobService.slettMetadataEldreEnn(naaInstant.minus(30, ChronoUnit.DAYS))
                 klageJobService.hentOpenKlager()
                 klageJobService.slettKlager(listOf(utloptOgGammel.klageId), tillatteStatuser)
                 klageJobService.hentOpenKlager()
@@ -142,7 +147,7 @@ internal class DeleteKlageMetadataJobTest {
     fun `feil ved sletting av gammel metadata videreformidles og stopper videre sletting`() =
         runTest {
             val feil = IllegalStateException("Sletting feilet")
-            coEvery { klageJobService.slettMetadataEldreEnn(naa.minusDays(30)) } throws feil
+            coEvery { klageJobService.slettMetadataEldreEnn(naaInstant.minus(30, ChronoUnit.DAYS)) } throws feil
 
             assertThat(assertThrows<IllegalStateException> { job.deleteKlageMetadata() }).isSameAs(feil)
 
@@ -167,7 +172,7 @@ internal class DeleteKlageMetadataJobTest {
     private fun metadata(
         status: KlageStatus,
         digitalKlagefrist: LocalDateTime = naa.plusDays(1),
-        opprettet: LocalDateTime = naa.minusDays(1),
+        opprettet: Instant = naaInstant.minus(1, ChronoUnit.DAYS),
     ) = KlageMetadata(
         klageId = UUID.randomUUID(),
         digisosId = UUID.randomUUID(),

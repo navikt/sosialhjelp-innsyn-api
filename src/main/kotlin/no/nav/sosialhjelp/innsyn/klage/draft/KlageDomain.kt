@@ -1,5 +1,6 @@
 package no.nav.sosialhjelp.innsyn.klage.draft
 
+import java.time.Instant
 import java.time.LocalDateTime
 import java.util.UUID
 
@@ -9,7 +10,7 @@ data class KlageMetadata(
     val vedtakFilreferanseId: UUID,
     val kommunenummer: String,
     val digitalKlagefrist: LocalDateTime,
-    val opprettet: LocalDateTime,
+    val opprettet: Instant,
     val sendt: LocalDateTime?,
     val status: KlageStatus,
 ) {
@@ -24,6 +25,7 @@ data class Klage(
     val id: UUID,
     val personId: String,
     val begrunnelse: String?,
+    val sistOppdatert: Instant,
 )
 
 enum class KlageStatus {

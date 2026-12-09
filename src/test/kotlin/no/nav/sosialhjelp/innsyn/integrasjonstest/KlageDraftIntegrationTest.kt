@@ -24,7 +24,6 @@ import no.nav.sosialhjelp.innsyn.klage.KlageInput
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.klage.KlageUtkastDto
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
-import no.nav.sosialhjelp.innsyn.klage.draft.Klage
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus
@@ -48,10 +47,17 @@ import org.springframework.test.web.reactive.server.expectBody
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
 
 class KlageDraftIntegrationTest : AbstractIntegrationTest() {
+    private data class Klage(
+        val id: UUID,
+        val personId: String,
+        val begrunnelse: String?,
+    )
+
     @Autowired
     private lateinit var jdbcClient: JdbcClient
 
@@ -192,14 +198,25 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, null))
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         assertThat(getDraft(opprettet.klageId))
-            .isEqualTo(KlageUtkastDto(opprettet.klageId, vedtakId, null, opprettet.opprettet))
+            .isEqualTo(opprettet)
+        post("/$vedtakId/utkast")
+            .expectStatus()
+            .isOk
+            .expectBody()
+            .jsonPath("$.opprettet")
+            .isEqualTo(opprettet.opprettet.toString())
+            .jsonPath("$.sistOppdatert")
+            .isEqualTo(opprettet.sistOppdatert.toString())
         assertThat(metadataRows()).containsExactlyInAnyOrder(metadata, annenMetadata)
 
+        val forOppdatering = TimestampUtil.nowInstantWithMillis()
         updateDraft(opprettet.klageId, "Uenig i vedtaket")
         updateDraft(opprettet.klageId, "a".repeat(2000))
 
         assertThat(klageRows(opprettet.klageId)).containsExactly(Klage(opprettet.klageId, personId, "a".repeat(2000)))
         assertThat(getDraft(opprettet.klageId).begrunnelse).isEqualTo("a".repeat(2000))
+        assertThat(getDraft(opprettet.klageId).sistOppdatert).isBetween(forOppdatering, TimestampUtil.nowInstantWithMillis())
+        assertThat(getDraft(annetUtkast.klageId).sistOppdatert).isEqualTo(annetUtkast.sistOppdatert)
         assertThat(metadataRows()).containsExactlyInAnyOrder(metadata, annenMetadata)
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
 
@@ -579,7 +596,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         }
 
     private fun createDraft(vedtakId: UUID = this.vedtakId): KlageUtkastDto {
-        val forOpprettelse = TimestampUtil.nowWithMillis()
+        val forOpprettelse = TimestampUtil.nowInstantWithMillis()
         val opprettet =
             requireNotNull(
                 post("/$vedtakId/utkast")
@@ -590,7 +607,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     .responseBody,
             )
         assertThat(opprettet.vedtakId).isEqualTo(vedtakId)
-        assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowWithMillis())
+        assertThat(opprettet.opprettet).isBetween(forOpprettelse, TimestampUtil.nowInstantWithMillis())
+        assertThat(opprettet.sistOppdatert).isBetween(forOpprettelse, TimestampUtil.nowInstantWithMillis())
         val lagret = metadataRows().single { it.klageId == opprettet.klageId }
         val klage = klageRows(opprettet.klageId).single()
         assertThat(klage.personId).isNotBlank()
@@ -652,7 +670,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                     rs.getObject("vedtak_filreferanse_id", UUID::class.java),
                     rs.getString("kommunenummer"),
                     rs.getObject("digital_klagefrist", LocalDateTime::class.java),
-                    rs.getObject("opprettet", LocalDateTime::class.java),
+                    rs.getObject("opprettet", OffsetDateTime::class.java).toInstant(),
                     rs.getObject("sendt", LocalDateTime::class.java),
                     KlageStatus.valueOf(rs.getString("status")),
                 )

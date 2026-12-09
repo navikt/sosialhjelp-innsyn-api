@@ -1,8 +1,12 @@
 package no.nav.sosialhjelp.innsyn.klage.draft
 
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import no.nav.sosialhjelp.innsyn.integrasjonstest.AbstractIntegrationTest
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import org.assertj.core.api.Assertions.assertThat
+import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -11,8 +15,12 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import javax.sql.DataSource
 
 class KlageRepositoryTest : AbstractIntegrationTest() {
     @Autowired
@@ -20,6 +28,68 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
     @Autowired
     private lateinit var jdbcClient: JdbcClient
+
+    @Autowired
+    private lateinit var dataSource: DataSource
+
+    @Test
+    fun `migrerer eldre tidspunkt fra Oslo til UTC og fyller ut sist oppdatert`() {
+        val schema = "migration_" + UUID.randomUUID().toString().replace("-", "")
+
+        fun flyway(target: String) = Flyway.configure().dataSource(dataSource).schemas(schema).target(target).cleanDisabled(false).load()
+        val gammel = flyway("1.1")
+        try {
+            gammel.migrate()
+            val vinterId = UUID.randomUUID()
+            val sommerId = UUID.randomUUID()
+            dataSource.connection.use { connection ->
+                connection.schema = schema
+                connection
+                    .prepareStatement(
+                        """
+                        INSERT INTO klage_metadata (klage_id, digisos_id, vedtak_filreferanse_id, kommunenummer, digital_klagefrist, opprettet, status)
+                        VALUES (?, ?, ?, '1234', '2026-12-31 23:59:59', ?, 'OPPRETTET')
+                        """.trimIndent(),
+                    ).use { statement ->
+                        listOf(vinterId to "2026-01-02T12:00:00", sommerId to "2026-07-02T12:00:00").forEach { (id, tidspunkt) ->
+                            statement.setObject(1, id)
+                            statement.setObject(2, UUID.randomUUID())
+                            statement.setObject(3, UUID.randomUUID())
+                            statement.setObject(4, LocalDateTime.parse(tidspunkt))
+                            statement.executeUpdate()
+                        }
+                    }
+                connection.prepareStatement("INSERT INTO klage (id, person_id) VALUES (?, 'test')").use { statement ->
+                    listOf(vinterId, sommerId).forEach { id ->
+                        statement.setObject(1, id)
+                        statement.executeUpdate()
+                    }
+                }
+            }
+            flyway("1.2").migrate()
+            dataSource.connection.use { connection ->
+                connection.schema = schema
+                connection.createStatement().use { statement ->
+                    statement
+                        .executeQuery(
+                            "SELECT m.klage_id, m.opprettet, k.sist_oppdatert FROM klage_metadata m JOIN klage k ON m.klage_id = k.id",
+                        ).use { rows ->
+                            val values = mutableMapOf<UUID, Pair<Instant, Instant>>()
+                            while (rows.next()) {
+                                values[rows.getObject(1, UUID::class.java)] =
+                                    rows.getObject(2, java.time.OffsetDateTime::class.java).toInstant() to
+                                    rows.getObject(3, java.time.OffsetDateTime::class.java).toInstant()
+                            }
+                            val vinter = Instant.parse("2026-01-02T11:00:00Z")
+                            val sommer = Instant.parse("2026-07-02T10:00:00Z")
+                            assertThat(values).containsEntry(vinterId, vinter to vinter).containsEntry(sommerId, sommer to sommer)
+                        }
+                }
+            }
+        } finally {
+            gammel.clean()
+        }
+    }
 
     @Test
     fun `personId finnes kun som obligatorisk felt i klage`() {
@@ -43,18 +113,28 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
                 ).query(String::class.java)
                 .single(),
         ).isEqualTo("NO")
+        assertThat(
+            jdbcClient
+                .sql(
+                    """
+                    SELECT is_nullable FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND table_name = 'klage' AND column_name = 'sist_oppdatert'
+                    """.trimIndent(),
+                ).query(String::class.java)
+                .single(),
+        ).isEqualTo("NO")
     }
 
     @Test
     fun `oppretter klage med metadata og uten begrunnelse`() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
-        val forOppretting = TimestampUtil.nowWithMillis()
+        val forOppretting = TimestampUtil.nowInstantWithMillis()
 
         val klageId = klageRepository.createKlageMetadata(digisosId, vedtakId, KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
         klageRepository.createKlage(klageId, PERSON_ID)
 
-        val etterOppretting = TimestampUtil.nowWithMillis()
+        val etterOppretting = TimestampUtil.nowInstantWithMillis()
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         assertThat(metadata.klageId).isEqualTo(klageId)
         assertThat(metadata.kommunenummer).isEqualTo(KOMMUNENUMMER)
@@ -64,7 +144,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(metadata.opprettet).isBetween(forOppretting, etterOppretting)
         assertThat(metadata.sendt).isNull()
         assertThat(metadata.status).isEqualTo(KlageStatus.OPPRETTET)
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, null))
+        assertKlage(klageId, null)
+        assertThat(klageRepository.getKlage(klageId)!!.sistOppdatert).isBetween(forOppretting, etterOppretting)
     }
 
     @ParameterizedTest
@@ -127,8 +208,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         klageRepository.updateKlage(klageId, "Oppdatert begrunnelse", listOf(KlageStatus.OPPRETTET))
 
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Oppdatert begrunnelse"))
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(klageId, "Oppdatert begrunnelse")
+        assertKlage(annenKlageId, "Uenig i vedtaket")
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
     }
 
@@ -142,13 +223,36 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
                 DIGITAL_KLAGEFRIST,
             )
         klageRepository.createKlage(klageId, PERSON_ID)
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, null))
+        assertKlage(klageId, null)
 
         klageRepository.updateKlage(klageId, "Ny begrunnelse", listOf(KlageStatus.OPPRETTET))
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Ny begrunnelse"))
+        assertKlage(klageId, "Ny begrunnelse")
 
         klageRepository.updateKlage(klageId, "Oppdatert begrunnelse", listOf(KlageStatus.OPPRETTET))
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Oppdatert begrunnelse"))
+        assertKlage(klageId, "Oppdatert begrunnelse")
+    }
+
+    @Test
+    fun `lagring oppdaterer tidspunktet og lar andre klager vaere uendret`() {
+        val klageId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        val annenId = klageRepository.createKlageMetadata(UUID.randomUUID(), UUID.randomUUID(), KOMMUNENUMMER, DIGITAL_KLAGEFRIST)
+        klageRepository.createKlage(klageId, PERSON_ID)
+        klageRepository.createKlage(annenId, PERSON_ID)
+        val annen = klageRepository.getKlage(annenId)
+        val forste = Instant.parse("2030-01-02T03:04:05.123Z")
+        val andre = forste.plusSeconds(1)
+
+        mockkObject(TimestampUtil)
+        try {
+            every { TimestampUtil.nowInstantWithMillis() } returnsMany listOf(forste, andre)
+            klageRepository.updateKlage(klageId, "tekst", listOf(KlageStatus.OPPRETTET))
+            assertThat(klageRepository.getKlage(klageId)?.sistOppdatert).isEqualTo(forste)
+            klageRepository.updateKlage(klageId, "tekst", listOf(KlageStatus.OPPRETTET))
+            assertThat(klageRepository.getKlage(klageId)?.sistOppdatert).isEqualTo(andre)
+            assertThat(klageRepository.getKlage(annenId)).isEqualTo(annen)
+        } finally {
+            unmockkObject(TimestampUtil)
+        }
     }
 
     @Test
@@ -175,7 +279,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         assertThat(klageRepository.getKlage(klageId)).isNull()
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(annenKlageId, "Uenig i vedtaket")
     }
 
     @ParameterizedTest
@@ -187,7 +291,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         klageRepository.updateKlage(metadata.klageId, "Ny tekst", listOf(status))
 
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Ny tekst"))
+        assertKlage(metadata.klageId, "Ny tekst")
         assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata)
     }
 
@@ -209,7 +313,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
             klageRepository.updateKlage(metadata.klageId, "Ny tekst", forventedeStatuser)
         }
 
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(metadata.klageId, "Uenig i vedtaket")
         assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata.copy(status = status, sendt = sendt))
     }
 
@@ -223,7 +327,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
             klageRepository.updateKlage(metadata.klageId, "Ny tekst", emptyList())
         }
 
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(metadata.klageId, "Uenig i vedtaket")
     }
 
     @Test
@@ -262,7 +366,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val oppdatert = requireNotNull(klageRepository.getMetadata(klageId))
         assertThat(oppdatert).isEqualTo(metadata.copy(status = status))
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(klageId, "Uenig i vedtaket")
     }
 
     @Test
@@ -287,14 +391,14 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val metadata = requireNotNull(klageRepository.getMetadata(klageId))
         val annenMetadata = klageRepository.getMetadata(annenKlageId)
         val sendt = TimestampUtil.nowWithMillis()
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(klageId, "Uenig i vedtaket")
 
         klageRepository.markAsSent(klageId, sendt, listOf(KlageStatus.OPPRETTET))
 
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendt))
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(klageId, "Uenig i vedtaket")
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(annenKlageId, "Uenig i vedtaket")
     }
 
     @ParameterizedTest
@@ -314,7 +418,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         }
 
         assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata)
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(metadata.klageId, "Uenig i vedtaket")
     }
 
     @Test
@@ -358,8 +462,8 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata.copy(status = status))
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
-        assertThat(klageRepository.getKlage(klageId)).isEqualTo(Klage(klageId, PERSON_ID, "Uenig i vedtaket"))
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(klageId, "Uenig i vedtaket")
+        assertKlage(annenKlageId, "Uenig i vedtaket")
     }
 
     @ParameterizedTest
@@ -381,7 +485,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         }
 
         assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata.copy(status = status, sendt = sendt))
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(metadata.klageId, "Uenig i vedtaket")
     }
 
     @Test
@@ -400,7 +504,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     fun `henter bare metadata for valgt digisosId sortert etter opprettet`() {
         val digisosId = UUID.randomUUID()
         val eldste = nyMetadata(digisosId = digisosId)
-        val nyeste = nyMetadata(digisosId = digisosId, opprettet = eldste.opprettet.plusDays(1))
+        val nyeste = nyMetadata(digisosId = digisosId, opprettet = eldste.opprettet.plus(1, ChronoUnit.DAYS))
         lagreMetadata(nyeste)
         lagreMetadata(nyMetadata())
         lagreMetadata(eldste)
@@ -415,7 +519,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         val metadata =
             KlageStatus.entries.mapIndexed { index, status ->
                 val opprettet = LocalDateTime.of(2026, 1, 2, 3, 4, 5).plusDays(index.toLong())
-                nyMetadata(digisosId = digisosId, opprettet = opprettet).copy(status = status, sendt = opprettet)
+                nyMetadata(digisosId = digisosId, opprettet = opprettet.toInstant(ZoneOffset.UTC)).copy(status = status, sendt = opprettet)
             }
         metadata.reversed().forEach { lagreMetadata(it) }
         lagreMetadata(nyMetadata())
@@ -432,7 +536,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     fun `henter bare metadata for valgt vedtakId sortert etter opprettet`() {
         val vedtakId = UUID.randomUUID()
         val eldste = nyMetadata(vedtakId = vedtakId)
-        val nyeste = nyMetadata(vedtakId = vedtakId, opprettet = eldste.opprettet.plusDays(1))
+        val nyeste = nyMetadata(vedtakId = vedtakId, opprettet = eldste.opprettet.plus(1, ChronoUnit.DAYS))
         lagreMetadata(nyeste)
         lagreMetadata(nyMetadata(digisosId = eldste.digisosId))
         lagreMetadata(eldste)
@@ -516,7 +620,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(klageRepository.getMetadata(klageId)).isNull()
         assertThat(klageRepository.getKlage(klageId)).isNull()
         assertThat(klageRepository.getMetadata(annenKlageId)).isEqualTo(annenMetadata)
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(annenKlageId, "Uenig i vedtaket")
     }
 
     @Test
@@ -543,7 +647,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
 
         assertThat(klageRepository.getKlage(klageId)).isNull()
         assertThat(klageRepository.getMetadata(klageId)).isEqualTo(metadata)
-        assertThat(klageRepository.getKlage(annenKlageId)).isEqualTo(Klage(annenKlageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(annenKlageId, "Uenig i vedtaket")
         assertThat(klageRepository.deleteKlage(klageId)).isFalse()
     }
 
@@ -551,10 +655,10 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     @EnumSource(KlageStatus::class)
     @Transactional
     fun `sletter bare mottatt eller manuelt kvittert metadata eldre enn datogrensen`(status: KlageStatus) {
-        val dato = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
+        val dato = Instant.parse("2026-01-02T03:04:05Z")
         val metadata =
             listOf(dato.minusNanos(1_000_000), dato, dato.plusNanos(1_000_000)).map { opprettet ->
-                nyMetadata(opprettet = opprettet).copy(status = status, sendt = opprettet)
+                nyMetadata(opprettet = opprettet).copy(status = status, sendt = LocalDateTime.ofInstant(opprettet, ZoneOffset.UTC))
             }
         metadata.forEach {
             lagreMetadata(it)
@@ -569,7 +673,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
                 assertThat(klageRepository.getKlage(it.klageId)).isNull()
             } else {
                 assertThat(klageRepository.getMetadata(it.klageId)).isEqualTo(it)
-                assertThat(klageRepository.getKlage(it.klageId)).isEqualTo(Klage(it.klageId, PERSON_ID, "Uenig i vedtaket"))
+                assertKlage(it.klageId, "Uenig i vedtaket")
             }
         }
     }
@@ -610,7 +714,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(klageRepository.slettAlleMetadata(utvalg, tillatteStatuser)).isEqualTo(1)
 
         assertThat(klageRepository.getMetadata(metadata.klageId)).isEqualTo(metadata.copy(status = KlageStatus.SENDT, sendt = sendt))
-        assertThat(klageRepository.getKlage(metadata.klageId)).isEqualTo(Klage(metadata.klageId, PERSON_ID, "Uenig i vedtaket"))
+        assertKlage(metadata.klageId, "Uenig i vedtaket")
         assertThat(klageRepository.getMetadata(annetUtkast.klageId)).isNull()
         assertThat(klageRepository.getKlage(annetUtkast.klageId)).isNull()
     }
@@ -638,10 +742,20 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
         assertThat(klageRepository.deleteKlage(UUID.randomUUID())).isFalse()
     }
 
+    private fun assertKlage(
+        klageId: UUID,
+        begrunnelse: String?,
+    ) {
+        assertThat(klageRepository.getKlage(klageId))
+            .usingRecursiveComparison()
+            .ignoringFields("sistOppdatert")
+            .isEqualTo(Klage(klageId, PERSON_ID, begrunnelse, Instant.EPOCH))
+    }
+
     private fun lagreBegrunnelse(klageId: UUID) {
         jdbcClient
-            .sql("INSERT INTO klage (id, person_id, begrunnelse) VALUES (:id, :personId, :begrunnelse)")
-            .params(Klage(klageId, PERSON_ID, "Uenig i vedtaket").toSqlParams())
+            .sql("INSERT INTO klage (id, person_id, begrunnelse, sist_oppdatert) VALUES (:id, :personId, :begrunnelse, :sistOppdatert)")
+            .params(Klage(klageId, PERSON_ID, "Uenig i vedtaket", Instant.EPOCH).toSqlParams())
             .update()
     }
 
@@ -659,7 +773,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     private fun nyMetadata(
         digisosId: UUID = UUID.randomUUID(),
         vedtakId: UUID = UUID.randomUUID(),
-        opprettet: LocalDateTime = LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+        opprettet: Instant = Instant.parse("2026-01-02T03:04:05Z"),
     ): KlageMetadata =
         KlageMetadata(
             klageId = UUID.randomUUID(),

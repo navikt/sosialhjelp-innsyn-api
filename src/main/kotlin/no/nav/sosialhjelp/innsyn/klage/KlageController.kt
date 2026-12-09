@@ -55,14 +55,14 @@ class KlageController(
         @PathVariable fiksDigisosId: UUID,
         @PathVariable klageId: UUID,
         @RequestBody input: KlageInput,
-    ) {
+    ): Instant {
         tilgangskontroll.sjekkTilgang()
 
         if (input.tekst.length > 2000) {
             throw KlageValidationException("Klage-tekst kan ikke være lengre enn 2000 tegn", KlageValidationException.Reason.TEKST_FOR_LANG)
         }
 
-        klageDraftUseCaseHandler.updateDraft(
+        return klageDraftUseCaseHandler.updateDraft(
             klageId = klageId,
             digisosId = fiksDigisosId,
             begrunnelse = input.tekst,

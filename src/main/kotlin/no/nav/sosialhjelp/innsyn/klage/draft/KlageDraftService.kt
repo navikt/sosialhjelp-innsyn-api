@@ -13,6 +13,7 @@ import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.INNSENDING_FEILET
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.OPPRETTET
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
@@ -39,7 +40,7 @@ interface KlageDraftService {
         klageId: UUID,
         digisosId: UUID,
         begrunnelse: String,
-    )
+    ): Instant
 
     suspend fun deleteDraft(
         klageId: UUID,
@@ -133,9 +134,9 @@ class KlageDraftServiceImpl(
         klageId: UUID,
         digisosId: UUID,
         begrunnelse: String,
-    ) {
+    ): Instant {
         verifiserEierskapForKlageId(klageId, digisosId)
-        runQuery { klageRepository.updateKlage(klageId, begrunnelse, listOf(OPPRETTET, INNSENDING_FEILET)) }
+        return runQuery { klageRepository.updateKlage(klageId, begrunnelse, listOf(OPPRETTET, INNSENDING_FEILET)) }
     }
 
     override suspend fun deleteDraft(

@@ -10,6 +10,7 @@ import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneService
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Component
+import java.time.Instant
 import java.util.UUID
 
 @Component
@@ -52,8 +53,8 @@ class KlageDraftUseCaseHandler(
         klageId: UUID,
         digisosId: UUID,
         begrunnelse: String?,
-    ) {
-        klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
+    ): Instant {
+        return klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
     }
 
     suspend fun deleteDraft(

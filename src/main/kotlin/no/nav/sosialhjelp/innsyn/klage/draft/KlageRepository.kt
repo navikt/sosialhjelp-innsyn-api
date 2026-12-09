@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -70,8 +71,10 @@ class KlageRepository(
         klageId: UUID,
         begrunnelse: String,
         forventedeStatuser: List<KlageStatus>,
-    ) {
+    ): Instant {
         require(forventedeStatuser.isNotEmpty()) { "Listen over forventede statuser kan ikke være tom" }
+        val sistOppdatertInstant = TimestampUtil.nowInstantWithMillis()
+        val sistOppdatert = sistOppdatertInstant.atOffset(ZoneOffset.UTC)
         jdbcClient
             .sql(
                 """
@@ -87,11 +90,12 @@ class KlageRepository(
                 mapOf(
                     "klageId" to klageId,
                     "begrunnelse" to begrunnelse,
-                    "sistOppdatert" to TimestampUtil.nowInstantWithMillis().atOffset(ZoneOffset.UTC),
+                    "sistOppdatert" to sistOppdatert,
                     "forventedeStatuser" to forventedeStatuser.map { it.name },
                 ),
             ).update()
             .also { check(it == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle oppdateres" } }
+        return sistOppdatertInstant
     }
 
     fun slettBegrunnelse(klageId: UUID) {

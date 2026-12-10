@@ -224,9 +224,9 @@ internal class KlageDraftUseCaseHandlerTest {
     @ValueSource(strings = ["Uenig i vedtaket"])
     fun `oppdaterer utkast og erstatter null begrunnelse med tom tekst`(begrunnelse: String?) =
         runTest {
-            coEvery { klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "") } just runs
+            coEvery { klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "") } returns metadata.opprettet
 
-            handler.updateDraft(klageId, digisosId, begrunnelse)
+            assertThat(handler.updateDraft(klageId, digisosId, begrunnelse)).isEqualTo(metadata.opprettet)
 
             coVerify(exactly = 1) { klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "") }
         }

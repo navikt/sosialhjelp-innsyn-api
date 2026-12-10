@@ -53,9 +53,7 @@ class KlageDraftUseCaseHandler(
         klageId: UUID,
         digisosId: UUID,
         begrunnelse: String?,
-    ): Instant {
-        return klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
-    }
+    ): Instant = klageDraftService.updateDraft(klageId, digisosId, begrunnelse ?: "")
 
     suspend fun deleteDraft(
         klageId: UUID,

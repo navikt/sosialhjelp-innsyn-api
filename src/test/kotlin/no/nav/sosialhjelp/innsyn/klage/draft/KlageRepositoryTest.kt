@@ -12,15 +12,16 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
-import javax.sql.DataSource
 
 class KlageRepositoryTest : AbstractIntegrationTest() {
     @Autowired
@@ -29,12 +30,13 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
     @Autowired
     private lateinit var jdbcClient: JdbcClient
 
-    @Autowired
-    private lateinit var dataSource: DataSource
+    @Value("\${spring.flyway.url}")
+    private lateinit var flywayUrl: String
 
     @Test
     fun `migrerer eldre tidspunkt fra Oslo til UTC og fyller ut sist oppdatert`() {
         val schema = "migration_" + UUID.randomUUID().toString().replace("-", "")
+        val dataSource = DriverManagerDataSource(flywayUrl)
 
         fun flyway(target: String) = Flyway.configure().dataSource(dataSource).schemas(schema).target(target).cleanDisabled(false).load()
         val gammel = flyway("1.1")

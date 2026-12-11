@@ -8,10 +8,12 @@ import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftUseCaseHandler
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
 import no.nav.sosialhjelp.innsyn.vedlegg.dto.VedleggResponse
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -27,16 +29,21 @@ class KlageController(
     private val tilgangskontroll: TilgangskontrollService,
     private val klageDraftUseCaseHandler: KlageDraftUseCaseHandler,
 ) {
-    @PostMapping("/{fiksDigisosId}/klage/{vedtakId}/utkast")
-    suspend fun getOrCreateDraft(
+    @GetMapping("/{fiksDigisosId}/{vedtakId}/klage/utkast")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "Klageutkast for vedtaket"),
+        ApiResponse(responseCode = "404", description = "Ingen klageutkast for vedtaket", content = [Content()]),
+    )
+    suspend fun getDraft(
         @PathVariable fiksDigisosId: UUID,
         @PathVariable vedtakId: UUID,
-    ): KlageUtkastDto {
+    ): ResponseEntity<KlageUtkastDto> {
         tilgangskontroll.sjekkTilgang()
 
         return klageDraftUseCaseHandler
-            .getOrCreateDraft(digisosId = fiksDigisosId, vedtakId = vedtakId)
-            .toKlageUtkastDto()
+            .getDraftForVedtak(digisosId = fiksDigisosId, vedtakId = vedtakId)
+            ?.let { ResponseEntity.ok(it.toKlageUtkastDto()) }
+            ?: ResponseEntity.notFound().build()
     }
 
     @GetMapping("/{fiksDigisosId}/klage/utkast")
@@ -50,23 +57,32 @@ class KlageController(
         }
     }
 
-    @PostMapping("/{fiksDigisosId}/klage/{klageId}/begrunnelse/oppdater")
-    suspend fun updateBegrunnelse(
+    @PutMapping("/{fiksDigisosId}/{vedtakId}/klage/utkast")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "Klageutkast oppdatert"),
+        ApiResponse(responseCode = "201", description = "Klageutkast opprettet"),
+        ApiResponse(responseCode = "400", description = "Ugyldig klageinnhold", content = [Content()]),
+        ApiResponse(responseCode = "409", description = "KLAGE_SUBMITTED", content = [Content()]),
+        ApiResponse(responseCode = "422", description = "Vedtaket kan ikke påklages eller klagefristen er utløpt", content = [Content()]),
+    )
+    suspend fun upsertDraft(
         @PathVariable fiksDigisosId: UUID,
-        @PathVariable klageId: UUID,
-        @RequestBody input: KlageInput,
-    ): Instant {
+        @PathVariable vedtakId: UUID,
+        @RequestBody input: KlageUtkastInput,
+    ): ResponseEntity<KlageUtkastDto> {
         tilgangskontroll.sjekkTilgang()
 
-        if (input.tekst.length > 2000) {
+        if ((input.begrunnelse?.length ?: 0) > 2000) {
             throw KlageValidationException("Klage-tekst kan ikke være lengre enn 2000 tegn", KlageValidationException.Reason.TEKST_FOR_LANG)
         }
 
-        return klageDraftUseCaseHandler.updateDraft(
-            klageId = klageId,
-            digisosId = fiksDigisosId,
-            begrunnelse = input.tekst,
-        )
+        val result =
+            klageDraftUseCaseHandler.upsertDraft(
+                digisosId = fiksDigisosId,
+                vedtakId = vedtakId,
+                begrunnelse = input.begrunnelse,
+            )
+        return ResponseEntity.status(if (result.created) HttpStatus.CREATED else HttpStatus.OK).body(result.draft.toKlageUtkastDto())
     }
 
     @PostMapping("/{fiksDigisosId}/klage/{klageId}/send")
@@ -179,6 +195,10 @@ data class KlageUtkastDto(
     val opprettet: Instant,
     val sistOppdatert: Instant,
     val opplastedeVedlegg: List<VedleggResponse> = emptyList(),
+)
+
+data class KlageUtkastInput(
+    val begrunnelse: String? = null,
 )
 
 data class KlageUtkastRef(

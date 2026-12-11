@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import no.nav.sosialhjelp.innsyn.integrasjonstest.AbstractIntegrationTest
+import no.nav.sosialhjelp.innsyn.klage.KlageAlleredeSendtException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
@@ -311,7 +312,7 @@ class KlageRepositoryTest : AbstractIntegrationTest() {
             klageRepository.updateStatus(metadata.klageId, status, listOf(KlageStatus.SENDT))
         }
 
-        assertThrows<IllegalStateException> {
+        assertThrows<KlageAlleredeSendtException> {
             klageRepository.updateKlage(metadata.klageId, "Ny tekst", forventedeStatuser)
         }
 

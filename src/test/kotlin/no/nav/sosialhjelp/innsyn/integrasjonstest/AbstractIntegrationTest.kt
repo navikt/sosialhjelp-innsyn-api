@@ -90,6 +90,20 @@ abstract class AbstractIntegrationTest {
             .exchange()
             .expectStatus()
             .isOk
+
+    protected fun doPut(
+        uri: String,
+        digisosId: UUID,
+        body: Any,
+    ): WebTestClient.ResponseSpec =
+        webClient
+            .put()
+            .uri(uri, digisosId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.APPLICATION_JSON)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+            .bodyValue(body)
+            .exchange()
 }
 
 private fun hentPersonAnswer(): PdlHentPerson {

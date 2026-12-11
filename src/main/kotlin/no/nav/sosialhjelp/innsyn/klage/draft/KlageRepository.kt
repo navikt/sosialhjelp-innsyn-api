@@ -1,5 +1,6 @@
 package no.nav.sosialhjelp.innsyn.klage.draft
 
+import no.nav.sosialhjelp.innsyn.klage.KlageAlleredeSendtException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -94,7 +95,12 @@ class KlageRepository(
                     "forventedeStatuser" to forventedeStatuser.map { it.name },
                 ),
             ).update()
-            .also { check(it == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle oppdateres" } }
+            .also {
+                if (it != 1 && getMetadata(klageId)?.status?.let { status -> status !in forventedeStatuser } == true) {
+                    throw KlageAlleredeSendtException()
+                }
+                check(it == 1) { "Fant ikke klage med forventet status $forventedeStatuser som skulle oppdateres" }
+            }
         return sistOppdatertInstant
     }
 

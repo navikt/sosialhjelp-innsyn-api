@@ -7,10 +7,13 @@ import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.event.EventService
 import no.nav.sosialhjelp.innsyn.klage.KLAGEFRIST_UKER
+import no.nav.sosialhjelp.innsyn.klage.KlageAlleredeSendtException
+import no.nav.sosialhjelp.innsyn.klage.KlageKanIkkeOpprettesException
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.INNSENDING_FEILET
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageStatus.OPPRETTET
+import no.nav.sosialhjelp.innsyn.klage.erInnenforKlagefrist
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
@@ -19,6 +22,16 @@ import java.util.UUID
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken as personId
 
 interface KlageDraftService {
+    suspend fun validerVedtakForKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    )
+
+    suspend fun hasSubmittedKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): Boolean
+
     suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
@@ -65,6 +78,30 @@ class KlageDraftServiceImpl(
     private val klageRepository: KlageRepository,
     private val transactionTemplate: TransactionTemplate,
 ) : KlageDraftService {
+    override suspend fun validerVedtakForKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ) {
+        val model = eventService.createModel(fiksService.getSoknad(digisosId.toString()))
+        val vedtak = model.saker.flatMap { it.vedtak }.find { it.id == vedtakId.toString() }
+        if (vedtak == null || vedtak.nySakReferanse.isNullOrBlank()) {
+            throw KlageKanIkkeOpprettesException(KlageKanIkkeOpprettesException.Reason.IKKE_TILGJENGELIG)
+        }
+        if (!erInnenforKlagefrist(vedtak.dato, TimestampUtil.nowWithMillis().toLocalDate())) {
+            throw KlageKanIkkeOpprettesException(KlageKanIkkeOpprettesException.Reason.KLAGEFRIST_UTLOPT)
+        }
+    }
+
+    override suspend fun hasSubmittedKlage(
+        digisosId: UUID,
+        vedtakId: UUID,
+    ): Boolean =
+        runQuery {
+            klageRepository.hentMetadataForVedtakId(vedtakId).any {
+                it.digisosId == digisosId && it.status !in listOf(OPPRETTET, INNSENDING_FEILET)
+            }
+        }
+
     override suspend fun createKlage(
         digisosId: UUID,
         vedtakId: UUID,
@@ -135,7 +172,8 @@ class KlageDraftServiceImpl(
         digisosId: UUID,
         begrunnelse: String,
     ): Instant {
-        verifiserEierskapForKlageId(klageId, digisosId)
+        val (metadata, _) = verifiserEierskapForKlageId(klageId, digisosId)
+        if (metadata.status !in listOf(OPPRETTET, INNSENDING_FEILET)) throw KlageAlleredeSendtException()
         return runQuery { klageRepository.updateKlage(klageId, begrunnelse, listOf(OPPRETTET, INNSENDING_FEILET)) }
     }
 

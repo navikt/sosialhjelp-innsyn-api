@@ -80,6 +80,19 @@ class KlageFinnesAlleredeException(
     message: String,
 ) : RuntimeException(message)
 
+class KlageAlleredeSendtException : RuntimeException("Klagen er allerede sendt")
+
+class KlageKanIkkeOpprettesException(
+    val reason: Reason,
+) : RuntimeException(reason.message) {
+    enum class Reason(
+        val message: String,
+    ) {
+        KLAGEFRIST_UTLOPT("Klagefristen for vedtaket er utløpt"),
+        IKKE_TILGJENGELIG("Vedtaket kan ikke påklages digitalt"),
+    }
+}
+
 class KlageValidationException(
     message: String,
     val reason: Reason,

@@ -4,8 +4,10 @@ import no.nav.sosialhjelp.api.fiks.exceptions.FiksClientException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksNotFoundException
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksServerException
+import no.nav.sosialhjelp.innsyn.klage.KlageAlleredeSendtException
 import no.nav.sosialhjelp.innsyn.klage.KlageFinnesAlleredeException
 import no.nav.sosialhjelp.innsyn.klage.KlageIkkeTilgjengeligException
+import no.nav.sosialhjelp.innsyn.klage.KlageKanIkkeOpprettesException
 import no.nav.sosialhjelp.innsyn.klage.KlageMottakerManglerException
 import no.nav.sosialhjelp.innsyn.klage.KlageValidationException
 import no.nav.sosialhjelp.innsyn.klage.VedtakNotValidException
@@ -26,6 +28,20 @@ import reactor.core.publisher.Mono
 
 @ControllerAdvice
 class InnsynExceptionHandler : ResponseEntityExceptionHandler() {
+    @ExceptionHandler(KlageAlleredeSendtException::class)
+    fun handleKlageAlleredeSendt(e: KlageAlleredeSendtException): ResponseEntity<FrontendErrorMessage> =
+        ResponseEntity(FrontendErrorMessage(FrontendErrorType.KLAGE_SUBMITTED, e.message), HttpStatus.CONFLICT)
+
+    @ExceptionHandler(KlageKanIkkeOpprettesException::class)
+    fun handleKlageKanIkkeOpprettes(e: KlageKanIkkeOpprettesException): ResponseEntity<FrontendErrorMessage> {
+        val type =
+            when (e.reason) {
+                KlageKanIkkeOpprettesException.Reason.KLAGEFRIST_UTLOPT -> FrontendErrorType.KLAGEFRIST_UTLOPT
+                KlageKanIkkeOpprettesException.Reason.IKKE_TILGJENGELIG -> FrontendErrorType.KLAGE_IKKE_TILGJENGELIG
+            }
+        return ResponseEntity(FrontendErrorMessage(type, e.message), HttpStatus.UNPROCESSABLE_CONTENT)
+    }
+
     @ExceptionHandler(Throwable::class)
     fun handleAll(e: Throwable): Mono<ResponseEntity<FrontendErrorMessage>> {
         log.error(e.message, e)

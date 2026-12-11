@@ -20,9 +20,9 @@ import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
 import no.nav.sosialhjelp.innsyn.domain.UtfallVedtak
 import no.nav.sosialhjelp.innsyn.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.event.EventService
-import no.nav.sosialhjelp.innsyn.klage.KlageInput
 import no.nav.sosialhjelp.innsyn.klage.KlageTilgangService
 import no.nav.sosialhjelp.innsyn.klage.KlageUtkastDto
+import no.nav.sosialhjelp.innsyn.klage.KlageUtkastInput
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import no.nav.sosialhjelp.innsyn.klage.draft.KlageRepository
@@ -148,6 +148,106 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
+    fun `GET uten utkast gir 404 uten aa opprette klage`() {
+        getDraftResponse().expectStatus().isNotFound
+        assertThat(metadataRows()).isEmpty()
+        assertThat(klageRowsForSak()).isEmpty()
+    }
+
+    @Test
+    fun `PUT oppretter med tekst og tillater aa tomme begrunnelsen`() {
+        val draft =
+            putDraft(body = KlageUtkastInput("Uenig"))
+                .expectStatus()
+                .isCreated
+                .expectBody<KlageUtkastDto>()
+                .returnResult()
+                .responseBody!!
+        assertThat(draft.begrunnelse).isEqualTo("Uenig")
+        assertThat(getDraftByVedtak(vedtakId)).isEqualTo(draft)
+
+        putDraft().expectStatus().isOk.expectBody().jsonPath("$.begrunnelse").isEqualTo("")
+        assertThat(getDraftByVedtak(vedtakId).begrunnelse).isEmpty()
+    }
+
+    @Test
+    fun `PUT avviser ugyldig type uten aa opprette klage`() {
+        putDraft(body = mapOf("begrunnelse" to listOf("tekst"))).expectStatus().isBadRequest
+        assertThat(metadataRows()).isEmpty()
+    }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class, names = ["OPPRETTET", "INNSENDING_FEILET"])
+    fun `PUT oppdaterer begge utkaststatuser`(status: KlageStatus) {
+        val draft = createDraft()
+        if (status == KlageStatus.INNSENDING_FEILET) {
+            klageRepository.updateStatus(draft.klageId, status, listOf(KlageStatus.OPPRETTET))
+        }
+        putDraft(body = KlageUtkastInput("Oppdatert"))
+            .expectStatus()
+            .isOk
+            .expectBody()
+            .jsonPath("$.klageId")
+            .isEqualTo(draft.klageId.toString())
+        assertThat(getDraftByVedtak(vedtakId).begrunnelse).isEqualTo("Oppdatert")
+        assertThat(metadataRows().single().status).isEqualTo(status)
+    }
+
+    @Test
+    fun `PUT etter lokal innsending gir 409 og GET gir 404`() {
+        val draft = createDraft()
+        updateDraft(draft.klageId, "Uenig")
+        post("/${draft.klageId}/send").expectStatus().isOk
+
+        putDraft()
+            .expectStatus()
+            .isEqualTo(409)
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("KLAGE_SUBMITTED")
+        getDraftResponse().expectStatus().isNotFound
+        assertThat(klageRows(draft.klageId).single().begrunnelse).isEqualTo("Uenig")
+    }
+
+    @Test
+    fun `utlopt klagefrist gir 422 ved opprettelse og oppdatering`() {
+        val vedtak = model.saker.single().vedtak.first()
+        vedtak.dato = LocalDate.now(ZoneId.of("Europe/Oslo")).minusWeeks(5)
+        putDraft()
+            .expectStatus()
+            .isEqualTo(422)
+            .expectBody()
+            .jsonPath("$.type")
+            .isEqualTo("klagefrist_utlopt")
+        assertThat(metadataRows()).isEmpty()
+
+        vedtak.dato = LocalDate.now(ZoneId.of("Europe/Oslo"))
+        val draft = createDraft()
+        updateDraft(draft.klageId, "Lagret")
+        vedtak.dato = vedtak.dato.minusWeeks(5)
+        putDraft(body = KlageUtkastInput("Ny tekst")).expectStatus().isEqualTo(422)
+        assertThat(getDraftByVedtak(vedtakId).begrunnelse).isEqualTo("Lagret")
+    }
+
+    @Test
+    fun `manglende vedtaksreferanse gir 422 ved opprettelse og oppdatering`() {
+        val draft = createDraft()
+        val vedtak = model.saker.single().vedtak.first()
+        model.saker.single().vedtak[0] = vedtak.copy(nySakReferanse = " ")
+        putDraft(body = KlageUtkastInput("Ny tekst")).expectStatus().isEqualTo(422)
+        assertThat(getDraftByVedtak(vedtakId)).isEqualTo(draft)
+        post("/${draft.klageId}/slett").expectStatus().isOk
+        putDraft().expectStatus().isEqualTo(422)
+        assertThat(metadataRows()).isEmpty()
+    }
+
+    @Test
+    fun `siste dag i klagefristen tillater lagring`() {
+        model.saker.single().vedtak.first().dato = LocalDate.now(ZoneId.of("Europe/Oslo")).minusWeeks(4)
+        putDraft().expectStatus().isCreated
+    }
+
+    @Test
     fun `vedtak viser utkast kun mens klagen er aapen`() {
         fun assertFlag(expected: Boolean) {
             doGet("/api/v1/innsyn/{digisosId}/saksStatus", listOf(digisosId))
@@ -199,7 +299,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
         assertThat(getDraft(opprettet.klageId))
             .isEqualTo(opprettet)
-        post("/$vedtakId/utkast")
+        getDraftResponse(vedtakId)
             .expectStatus()
             .isOk
             .expectBody()
@@ -225,7 +325,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
-        assertThat(getDraftByVedtak(vedtakId).klageId).isNotEqualTo(opprettet.klageId)
+        getDraftResponse(vedtakId).expectStatus().isNotFound
+        assertThat(createDraft().klageId).isNotEqualTo(opprettet.klageId)
     }
 
     @Test
@@ -339,10 +440,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         val metadata = metadataRows().single()
         updateDraft(opprettet.klageId, "Lagret begrunnelse")
 
-        post(
-            "/${opprettet.klageId}/begrunnelse/oppdater",
-            KlageInput(opprettet.klageId, vedtakId, "a".repeat(2001)),
-        ).expectStatus()
+        putDraft(vedtakId, KlageUtkastInput("a".repeat(2001)))
+            .expectStatus()
             .isBadRequest
             .expectBody()
             .jsonPath("$.type")
@@ -353,8 +452,8 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `opprettelse for ukjent vedtak gir 400 uten aa lagre metadata eller klage`() {
-        post("/${UUID.randomUUID()}/utkast").expectStatus().isBadRequest
+    fun `opprettelse for ukjent vedtak gir 422 uten aa lagre metadata eller klage`() {
+        putDraft(UUID.randomUUID()).expectStatus().isEqualTo(422)
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
@@ -366,7 +465,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         updateDraft(opprettet.klageId, "Lagret begrunnelse")
         val metadata = metadataRows().single()
 
-        post("/$vedtakId/utkast")
+        getDraftResponse(vedtakId)
             .expectStatus()
             .isOk
             .expectBody()
@@ -382,16 +481,16 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `opprettelse med innsendt klage for vedtak hos Fiks gir 400 uten aa lagre utkast`() {
+    fun `opprettelse med innsendt klage for vedtak hos Fiks gir 409 uten aa lagre utkast`() {
         coEvery { fiksKlageClient.hentKlager(digisosId) } returns
             listOf(createFiksKlageDto(UUID.randomUUID(), vedtakId, digisosId))
 
-        post("/$vedtakId/utkast")
+        putDraft()
             .expectStatus()
-            .isBadRequest
+            .isEqualTo(409)
             .expectBody()
             .jsonPath("$.type")
-            .isEqualTo("klage_ikke_tilgjengelig")
+            .isEqualTo("KLAGE_SUBMITTED")
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
@@ -418,7 +517,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         assertThat(metadataRows()).containsExactly(annenMetadata)
         assertThat(klageRows(opprettet.klageId)).isEmpty()
         assertThat(klageRows(annetUtkast.klageId)).containsExactly(Klage(annetUtkast.klageId, personId, null))
-        post("/$vedtakId/utkast").expectStatus().isBadRequest
+        putDraft().expectStatus().isEqualTo(409)
         coVerify(exactly = 0) { fiksKlageClient.sendKlage(any(), any(), any(), any()) }
     }
 
@@ -464,7 +563,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     }
 
     @Test
-    fun `deaktivert klagetoggle gir 403 ved opprettelse og ingen databaserader`() {
+    fun `deaktivert klagetoggle gir 422 ved opprettelse og ingen databaserader`() {
         (unleash as FakeUnleash).enableAllExcept(KlageTilgangService.KLAGE_TOGGLE)
 
         doGet("$BASE_PATH/tilgjengelig", listOf(digisosId))
@@ -473,7 +572,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
             .expectBody()
             .jsonPath("$.kanSendeKlage")
             .isEqualTo(false)
-        post("/$vedtakId/utkast").expectStatus().isForbidden
+        putDraft().expectStatus().isEqualTo(422)
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
@@ -483,17 +582,17 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
     fun `deaktivert mottak gir 503 ved opprettelse og ingen databaserader`() {
         coEvery { kommuneInfoClient.getKommuneInfo("1234") } returns kommuneInfo(kanMottaSoknader = false)
 
-        post("/$vedtakId/utkast").expectStatus().isEqualTo(503)
+        putDraft().expectStatus().isEqualTo(503)
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
     }
 
     @Test
-    fun `ukjent vedtak gir 400 uten aa opprette databaserader`() {
+    fun `ukjent vedtak gir 422 uten aa opprette databaserader`() {
         val ukjentVedtakId = UUID.randomUUID()
 
-        post("/$ukjentVedtakId/utkast").expectStatus().isBadRequest
+        putDraft(ukjentVedtakId).expectStatus().isEqualTo(422)
 
         assertThat(metadataRows()).isEmpty()
         assertThat(klageRowsForSak()).isEmpty()
@@ -559,7 +658,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
                 .isEqualTo(1)
                 .jsonPath("$[0].klageId")
                 .isEqualTo(apent.klageId.toString())
-            createDraft(annetVedtakId)
+            putDraft(annetVedtakId).expectStatus().isEqualTo(409)
         }
 
     @ParameterizedTest
@@ -599,9 +698,9 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         val forOpprettelse = TimestampUtil.nowInstantWithMillis()
         val opprettet =
             requireNotNull(
-                post("/$vedtakId/utkast")
+                putDraft(vedtakId)
                     .expectStatus()
-                    .isOk
+                    .isCreated
                     .expectBody<KlageUtkastDto>()
                     .returnResult()
                     .responseBody,
@@ -639,7 +738,7 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
 
     private fun getDraftByVedtak(vedtakId: UUID): KlageUtkastDto =
         requireNotNull(
-            post("/$vedtakId/utkast")
+            getDraftResponse(vedtakId)
                 .expectStatus()
                 .isOk
                 .expectBody(KlageUtkastDto::class.java)
@@ -651,8 +750,17 @@ class KlageDraftIntegrationTest : AbstractIntegrationTest() {
         klageId: UUID,
         tekst: String,
     ) {
-        post("/$klageId/begrunnelse/oppdater", KlageInput(klageId, vedtakId, tekst)).expectStatus().isOk
+        val vedtakId = metadataRows().single { it.klageId == klageId }.vedtakFilreferanseId
+        putDraft(vedtakId, KlageUtkastInput(tekst)).expectStatus().isOk
     }
+
+    private fun getDraftResponse(vedtakId: UUID = this.vedtakId): WebTestClient.ResponseSpec =
+        doGet("/api/v1/innsyn/{digisosId}/$vedtakId/klage/utkast", listOf(digisosId))
+
+    private fun putDraft(
+        vedtakId: UUID = this.vedtakId,
+        body: Any = emptyMap<String, String>(),
+    ): WebTestClient.ResponseSpec = doPut("/api/v1/innsyn/{digisosId}/$vedtakId/klage/utkast", digisosId, body)
 
     private fun post(
         path: String,

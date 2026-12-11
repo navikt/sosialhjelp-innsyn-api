@@ -13,7 +13,12 @@ import no.nav.sosialhjelp.innsyn.app.exceptions.NotFoundException
 import no.nav.sosialhjelp.innsyn.app.exceptions.TilgangskontrollException
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
+import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
+import no.nav.sosialhjelp.innsyn.domain.Sak
+import no.nav.sosialhjelp.innsyn.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.KlageKanIkkeOpprettesException
+import no.nav.sosialhjelp.innsyn.klage.TimestampUtil
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -21,6 +26,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.NullAndEmptySource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -29,8 +36,9 @@ import java.util.UUID
 internal class KlageDraftServiceEierskapTest {
     private val klageRepository = mockk<KlageRepository>(relaxed = true)
     private val fiksService = mockk<FiksService>(relaxed = true)
+    private val eventService = mockk<EventService>()
     private val service =
-        KlageDraftServiceImpl(fiksService, mockk<EventService>(), klageRepository, mockk<TransactionTemplate>())
+        KlageDraftServiceImpl(fiksService, eventService, klageRepository, mockk<TransactionTemplate>())
 
     private val digisosId = UUID.randomUUID()
     private val klageId = UUID.randomUUID()
@@ -62,6 +70,64 @@ internal class KlageDraftServiceEierskapTest {
 
     @AfterEach
     fun tearDown() = unmockkObject(TokenUtils)
+
+    @ParameterizedTest
+    @ValueSource(ints = [0, 27, 28, 29])
+    fun `vedtak kan paaklages til og med siste fristdag`(daysAgo: Int) =
+        runTest {
+            val vedtak = mockk<Vedtak>()
+            val sak = mockk<Sak>()
+            val model = mockk<InternalDigisosSoker>()
+            every { model.saker } returns mutableListOf(sak)
+            every { sak.vedtak } returns mutableListOf(vedtak)
+            every { vedtak.id } returns metadata.vedtakFilreferanseId.toString()
+            every { vedtak.nySakReferanse } returns "referanse"
+            every { vedtak.dato } returns TimestampUtil.nowWithMillis().toLocalDate().minusDays(daysAgo.toLong())
+            coEvery { eventService.createModel(any()) } returns model
+
+            if (daysAgo <= 28) {
+                service.validerVedtakForKlage(digisosId, metadata.vedtakFilreferanseId)
+            } else {
+                assertThat(
+                    assertThrows<KlageKanIkkeOpprettesException> {
+                        service.validerVedtakForKlage(digisosId, metadata.vedtakFilreferanseId)
+                    }.reason,
+                ).isEqualTo(KlageKanIkkeOpprettesException.Reason.KLAGEFRIST_UTLOPT)
+            }
+            verify(exactly = 0) { klageRepository.createKlageMetadata(any(), any(), any(), any()) }
+        }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = [" "])
+    fun `vedtak uten referanse kan ikke paaklages`(reference: String?) =
+        runTest {
+            val vedtak = mockk<Vedtak>()
+            val sak = mockk<Sak>()
+            val model = mockk<InternalDigisosSoker>()
+            every { model.saker } returns mutableListOf(sak)
+            every { sak.vedtak } returns mutableListOf(vedtak)
+            every { vedtak.id } returns metadata.vedtakFilreferanseId.toString()
+            every { vedtak.nySakReferanse } returns reference
+            coEvery { eventService.createModel(any()) } returns model
+
+            assertThat(
+                assertThrows<KlageKanIkkeOpprettesException> {
+                    service.validerVedtakForKlage(digisosId, metadata.vedtakFilreferanseId)
+                }.reason,
+            ).isEqualTo(KlageKanIkkeOpprettesException.Reason.IKKE_TILGJENGELIG)
+        }
+
+    @ParameterizedTest
+    @EnumSource(KlageStatus::class)
+    fun `alle innsendte statuser blokkerer upsert kun for samme sak og vedtak`(status: KlageStatus) =
+        runTest {
+            val lagret = metadata.copy(status = status, sendt = TimestampUtil.nowWithMillis())
+            every { klageRepository.hentMetadataForVedtakId(metadata.vedtakFilreferanseId) } returns listOf(lagret)
+            assertThat(service.hasSubmittedKlage(digisosId, metadata.vedtakFilreferanseId))
+                .isEqualTo(status !in listOf(KlageStatus.OPPRETTET, KlageStatus.INNSENDING_FEILET))
+            assertThat(service.hasSubmittedKlage(UUID.randomUUID(), metadata.vedtakFilreferanseId)).isFalse()
+        }
 
     @Test
     fun `lagret eier kan bruke utkast uten oppslag hos Fiks`() =

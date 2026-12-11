@@ -31,7 +31,6 @@ import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.WebClientResponseException
 import org.springframework.web.reactive.function.client.bodyToFlow
 import org.springframework.web.reactive.function.client.bodyToMono
-import java.io.Serializable
 
 /*
  * FiksClient er ansvarlig for all kommunikasjon med Fiks via WebClient.

@@ -7,11 +7,13 @@ import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.OppgaveResponseBeta
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.OppgaveService
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.VilkarResponse
 import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.toVedtakDto
+import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.vedtakMedAapentUtkast
 import no.nav.sosialhjelp.innsyn.domain.HendelseTekstType
 import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
 import no.nav.sosialhjelp.innsyn.domain.SaksStatus
 import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftService
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
 import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.springframework.http.ResponseEntity
@@ -29,6 +31,7 @@ class SaksOversiktController(
     private val eventService: EventService,
     private val oppgaveService: OppgaveService,
     private val tilgangskontroll: TilgangskontrollService,
+    private val klageDraftService: KlageDraftService,
 ) {
     @GetMapping("/saker")
     suspend fun hentAlleSaker(): ResponseEntity<List<SaksListeResponse>> {
@@ -52,6 +55,7 @@ class SaksOversiktController(
 
         val sak = fiksService.getSoknad(fiksDigisosId)
         val model = eventService.createSaksoversiktModel(sak)
+        val vedtakMedUtkast = klageDraftService.vedtakMedAapentUtkast(fiksDigisosId)
         val oppgaver = hentNyeOppgaver(model, sak.fiksDigisosId)
         val vilkar = hentNyeVilkar(model, sak.fiksDigisosId)
         val dokkrav = hentNyeDokumentasjonkrav(model, sak.fiksDigisosId)
@@ -87,7 +91,7 @@ class SaksOversiktController(
                 model.saker.map { sak ->
                     SaksDetaljerResponse.Sak(
                         sak.vedtak.size,
-                        sak.vedtak.map { it.toVedtakDto() },
+                        sak.vedtak.map { it.toVedtakDto(it.id in vedtakMedUtkast) },
                         if (sak.vedtak.isEmpty()) {
                             sak.saksStatus ?: SaksStatus.UNDER_BEHANDLING
                         } else {

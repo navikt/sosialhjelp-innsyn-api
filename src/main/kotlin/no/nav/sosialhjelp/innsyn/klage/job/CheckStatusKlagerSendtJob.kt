@@ -1,8 +1,8 @@
-package no.nav.sosialhjelp.innsyn.klage
+package no.nav.sosialhjelp.innsyn.klage.job
 
-import io.getunleash.Unleash
 import kotlinx.coroutines.time.withTimeout
 import no.nav.sosialhjelp.innsyn.app.LeaderElection
+import no.nav.sosialhjelp.innsyn.klage.KlageMetricsService
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil.epochMillisToLocalDateTime
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil.nowWithMillis
 import no.nav.sosialhjelp.innsyn.klage.fiks.FiksKlageClient
@@ -20,13 +20,14 @@ class CheckStatusKlagerSendtJob(
     private val fiksKlageClient: FiksKlageClient,
     private val leaderElection: LeaderElection,
     private val klageMetricsService: KlageMetricsService,
-    private val unleash: Unleash,
 ) {
     @Scheduled(cron = "0 0 */1 * * *", zone = "Europe/Oslo")
     suspend fun checkStatus() {
-        if (leaderElection.isLeader() && unleash.isEnabled(SJEKK_TOGGLE)) {
+        log.info("Starter jobb for sjekk av klager over $ANTALL_DAGER_LIMIT dager som ikke er mottatt av FS")
+        if (leaderElection.isLeader()) {
             doCheckStatus()
         }
+        log.info("Ferdig med jobb for sjekk av klager over $ANTALL_DAGER_LIMIT dager som ikke er mottatt av FS")
     }
 
     private suspend fun doCheckStatus() {

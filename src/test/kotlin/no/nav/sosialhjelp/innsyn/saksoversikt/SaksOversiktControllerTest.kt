@@ -24,7 +24,10 @@ import no.nav.sosialhjelp.innsyn.domain.Sak
 import no.nav.sosialhjelp.innsyn.domain.SaksStatus
 import no.nav.sosialhjelp.innsyn.domain.SoknadsStatus.MOTTATT
 import no.nav.sosialhjelp.innsyn.domain.SoknadsStatus.UNDER_BEHANDLING
+import no.nav.sosialhjelp.innsyn.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageDraftService
+import no.nav.sosialhjelp.innsyn.klage.draft.KlageMetadata
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
 import no.nav.sosialhjelp.innsyn.utils.runTestWithToken
 import org.assertj.core.api.Assertions.assertThat
@@ -34,6 +37,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.UUID
 
 internal class SaksOversiktControllerTest {
     private val saksOversiktService: SaksOversiktService = mockk()
@@ -41,9 +45,10 @@ internal class SaksOversiktControllerTest {
     private val eventService: EventService = mockk()
     private val oppgaveService: OppgaveService = mockk()
     private val tilgangskontroll: TilgangskontrollService = mockk()
+    private val klageDraftService: KlageDraftService = mockk()
 
     private val controller =
-        SaksOversiktController(saksOversiktService, fiksService, eventService, oppgaveService, tilgangskontroll)
+        SaksOversiktController(saksOversiktService, fiksService, eventService, oppgaveService, tilgangskontroll, klageDraftService)
 
     private val digisosSak1: DigisosSak = mockk()
     private val digisosSak2: DigisosSak = mockk()
@@ -113,6 +118,33 @@ internal class SaksOversiktControllerTest {
             val response = controller.hentAlleSaker()
 
             assertThat(response.statusCode).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+        }
+
+    @Test
+    fun `detaljer viser utkast for riktig vedtak`() =
+        runTestWithToken {
+            val digisosId = UUID.randomUUID()
+            val vedtakId = UUID.randomUUID()
+            val annetVedtakId = UUID.randomUUID()
+            val metadata: KlageMetadata = mockk()
+            every { metadata.vedtakFilreferanseId } returns vedtakId
+            coEvery { klageDraftService.getOpenDrafts(digisosId) } returns listOf(metadata)
+            coEvery { fiksService.getSoknad(digisosId.toString()) } returns digisosSak1
+            coEvery { eventService.createSaksoversiktModel(digisosSak1) } returns model1
+            every { model1.status } returns MOTTATT
+            every { model1.forelopigSvar } returns ForelopigSvar(false, null)
+            every { model1.oppgaver } returns mutableListOf()
+            every { model1.vilkar } returns mutableListOf()
+            every { model1.dokumentasjonkrav } returns mutableListOf()
+            every { model1.utbetalinger } returns mutableListOf()
+            every { model1.historikk } returns mutableListOf()
+            every { model1.getNavn() } returns "sak"
+            every { sak1.vedtak } returns
+                listOf(vedtakId, annetVedtakId).map { Vedtak(it.toString(), "sak", "ref", null, "url", LocalDate.now()) }.toMutableList()
+            every { model1.saker } returns mutableListOf(sak1)
+
+            val response = controller.getSaksDetaljer(digisosId.toString())
+            assertThat(response.saker.single().vedtak.map { it.hasKlageUtkast }).containsExactly(true, false)
         }
 
     @Test

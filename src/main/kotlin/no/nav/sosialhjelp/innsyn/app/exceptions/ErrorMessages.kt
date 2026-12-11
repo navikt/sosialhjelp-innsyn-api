@@ -14,6 +14,7 @@ enum class FrontendErrorType(
     NOT_FOUND_ERROR("not_found_error"),
     UNAVAILABLE_ERROR("unavailable_error"),
     KLAGE_IKKE_TILGJENGELIG("klage_ikke_tilgjengelig"),
+    KLAGE_SUBMITTED("KLAGE_SUBMITTED"),
     KLAGE_MOTTAKER_ERROR("klage_mottaker_error"),
     KLAGE_FOR_LANG_TEKST("klage_for_lang_tekst"),
     KLAGE_MANGLER_TEKST_OG_VEDLEGG("klage_mangler_tekst_og_vedlegg"),

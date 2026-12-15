@@ -12,14 +12,14 @@ Interne henvendelser kan sendes via slack i kanalen #team_digisos.
 
 ## Teknologi
 * Kotlin
-* JDK 21
+* JDK 25
 * Gradle
 * Spring-boot
 * navikt/token-support
 * Valkey (cache)
 
 ### Krav
-- JDK 21
+- JDK 25
 
 ### Manuell deploy til dev
 Gjøres via Github Actions, se: https://github.com/navikt/sosialhjelp-innsyn-api/actions/workflows/deploy_dev.yml

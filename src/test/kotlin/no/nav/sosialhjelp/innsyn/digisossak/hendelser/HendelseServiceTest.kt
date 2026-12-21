@@ -8,45 +8,62 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import no.nav.sosialhjelp.api.fiks.DigisosSak
 import no.nav.sosialhjelp.api.fiks.DokumentInfo
+import no.nav.sosialhjelp.digisos.hendelser.domain.DokumentRef
+import no.nav.sosialhjelp.digisos.hendelser.domain.NavEnhet
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.SoknadHendelse
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.SoknadSendt
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.SoknadsStatusEndret
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.UtbetalingEndret
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
+import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.Hendelse
 import no.nav.sosialhjelp.innsyn.domain.HendelseTekstType
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.UrlResponse
 import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.klage.KlageService
+import no.nav.sosialhjelp.innsyn.navenhet.NorgClient
 import no.nav.sosialhjelp.innsyn.vedlegg.InternalVedlegg
 import no.nav.sosialhjelp.innsyn.vedlegg.VedleggService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+import no.nav.sosialhjelp.digisos.hendelser.domain.SoknadsStatus as FoldSoknadsStatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtbetalingsStatus as FoldUtbetalingsStatus
 
 internal class HendelseServiceTest {
-    private val eventService: EventService = mockk()
+    private val innsynFoldService: InnsynFoldService = mockk()
     private val vedleggService: VedleggService = mockk()
     private val fiksService: FiksService = mockk()
     private val klageService: KlageService = mockk()
-    private val service = HendelseService(eventService, vedleggService, fiksService, klageService)
+    private val norgClient: NorgClient = mockk()
+    private val clientProperties =
+        ClientProperties().apply {
+            fiksDokumentlagerEndpointUrl = "https://dokumentlager.test"
+            fiksSvarUtEndpointUrl = "https://svarut.test"
+        }
+    private val service =
+        HendelseService(innsynFoldService, vedleggService, fiksService, klageService, norgClient, clientProperties)
 
     private val mockDigisosSak: DigisosSak = mockk()
     private val fiksDigisosId = UUID.randomUUID()
 
     companion object {
-        private val tidspunkt_sendt = LocalDateTime.now().minusDays(1)
-        private val tidspunkt_mottatt = LocalDateTime.now().minusHours(10)
-        private val tidspunkt3 = LocalDateTime.now().minusHours(9)
-        private val tidspunkt4 = LocalDateTime.now().minusHours(8)
-        private val tidspunkt5 = LocalDateTime.now().minusHours(7)
+        private val tidspunkt_sendt = LocalDateTime.now().minusDays(1).truncatedTo(ChronoUnit.MILLIS)
+        private val tidspunkt_mottatt = LocalDateTime.now().minusHours(10).truncatedTo(ChronoUnit.MILLIS)
+        private val tidspunkt3 = LocalDateTime.now().minusHours(9).truncatedTo(ChronoUnit.MILLIS)
+        private val tidspunkt4 = LocalDateTime.now().minusHours(8).truncatedTo(ChronoUnit.MILLIS)
+        private val tidspunkt5 = LocalDateTime.now().minusHours(7).truncatedTo(ChronoUnit.MILLIS)
 
-        private const val URL = "some url"
-        private const val URL_2 = "some url 2"
-        private const val URL_3 = "some url 3"
+        private val DOC_ID = Uuid.parse("11111111-1111-1111-1111-111111111111")
 
         private const val DOKUMENTTYPE_1 = "strømregning"
         private const val DOKUMENTTYPE_2 = "tannlegeregning"
@@ -62,6 +79,7 @@ internal class HendelseServiceTest {
 
         coEvery { fiksService.getSoknad(any()) } returns mockDigisosSak
         coEvery { klageService.hentKlager(fiksDigisosId) } returns emptyList()
+        coEvery { innsynFoldService.mottakerNavn(any()) } returns null
         every { mockDigisosSak.ettersendtInfoNAV } returns mockk()
         every { mockDigisosSak.originalSoknadNAV?.timestampSendt } returns tidspunkt_sendt.toInstant(ZoneOffset.UTC).toEpochMilli()
         every { mockDigisosSak.kommunenummer } returns "123"
@@ -70,70 +88,58 @@ internal class HendelseServiceTest {
     @Test
     fun `Skal returnere respons med 1 hendelse`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-            model.historikk.add(
-                Hendelse(
-                    HendelseTekstType.SOKNAD_SEND_TIL_KONTOR,
-                    tidspunkt_sendt,
-                    UrlResponse(HendelseTekstType.VIS_BREVET_LENKETEKST, URL),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        SoknadSendt(
+                            tidspunkt_sendt.toKotlinInstant(),
+                            NavEnhet("1234", "Nav Test"),
+                            DokumentRef.Dokumentlager(DOC_ID),
+                        ),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
             assertThat(hendelser).hasSize(1)
             assertThat(hendelser[0].hendelseType).isEqualTo(HendelseTekstType.SOKNAD_SEND_TIL_KONTOR)
             assertThat(hendelser[0].tidspunkt).isEqualTo(tidspunkt_sendt)
-            assertThat(hendelser[0].url?.link).isEqualTo(URL)
+            assertThat(hendelser[0].url?.link).contains(DOC_ID.toString())
         }
 
     @Test
     fun `Skal returnere historikk selv om henting av klager feiler`() =
         runTest(timeout = 5.seconds) {
-            val sendt = Hendelse(HendelseTekstType.SOKNAD_SEND_TIL_KONTOR, tidspunkt_sendt)
-            val mottatt = Hendelse(HendelseTekstType.SOKNAD_MOTTATT_MED_KOMMUNENAVN, tidspunkt_mottatt)
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-            model.historikk.addAll(listOf(mottatt, sendt))
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        SoknadsStatusEndret(tidspunkt_mottatt.toKotlinInstant(), FoldSoknadsStatus.MOTTATT, "Nav Test"),
+                        SoknadSendt(tidspunkt_sendt.toKotlinInstant(), NavEnhet("1234", "Nav Test"), null),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
             coEvery { klageService.hentKlager(fiksDigisosId) } throws IllegalStateException("Feil ved henting av klager")
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
-            assertThat(hendelser).containsExactly(sendt, mottatt)
+            assertThat(hendelser.map { it.hendelseType })
+                .containsExactly(HendelseTekstType.SOKNAD_SEND_TIL_KONTOR, HendelseTekstType.SOKNAD_MOTTATT_MED_KOMMUNENAVN)
             coVerify(exactly = 1) { klageService.hentKlager(fiksDigisosId) }
         }
 
     @Test
     fun `Skal returnere respons med flere hendelser`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-            model.historikk.addAll(
-                listOf(
-                    Hendelse(
-                        HendelseTekstType.SOKNAD_SEND_TIL_KONTOR,
-                        tidspunkt_sendt,
-                        UrlResponse(HendelseTekstType.VIS_BREVET_LENKETEKST, URL),
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        SoknadSendt(tidspunkt_sendt.toKotlinInstant(), NavEnhet("1234", "Nav Test"), DokumentRef.Dokumentlager(DOC_ID)),
+                        SoknadsStatusEndret(tidspunkt_mottatt.toKotlinInstant(), FoldSoknadsStatus.MOTTATT, "Nav Test"),
+                        SoknadsStatusEndret(tidspunkt3.toKotlinInstant(), FoldSoknadsStatus.UNDER_BEHANDLING, null),
                     ),
-                    Hendelse(
-                        HendelseTekstType.SOKNAD_MOTTATT_MED_KOMMUNENAVN,
-                        tidspunkt_mottatt,
-                        UrlResponse(HendelseTekstType.VIS_BREVET_LENKETEKST, URL_2),
-                    ),
-                    Hendelse(
-                        HendelseTekstType.SOKNAD_UNDER_BEHANDLING,
-                        tidspunkt3,
-                        UrlResponse(HendelseTekstType.VIS_BREVET_LENKETEKST, URL_3),
-                    ),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
@@ -143,8 +149,8 @@ internal class HendelseServiceTest {
     @Test
     fun `Hendelse for opplastet vedlegg`() =
         runTest(timeout = 5.seconds) {
-            coEvery { eventService.createModel(any()) } returns InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns foldResult(emptyList())
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(DOKUMENTTYPE_1, null, null, null, mutableListOf(DOK_1), tidspunkt4, null),
                     InternalVedlegg(DOKUMENTTYPE_2, null, null, null, mutableListOf(DOK_2, DOK_3), tidspunkt5, null),
@@ -153,7 +159,6 @@ internal class HendelseServiceTest {
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
             assertThat(hendelser).hasSize(2)
-
             assertThat(hendelser[0].hendelseType).isEqualTo(HendelseTekstType.ANTALL_SENDTE_VEDLEGG)
             assertThat(hendelser[0].tidspunkt).isEqualTo(tidspunkt4)
             assertThat(hendelser[0].tekstArgument).isEqualTo("1")
@@ -164,8 +169,8 @@ internal class HendelseServiceTest {
     @Test
     fun `Hendelse for opplastet vedlegg - tom fil-liste skal ikke resultere i hendelse`() =
         runTest(timeout = 5.seconds) {
-            coEvery { eventService.createModel(any()) } returns InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns foldResult(emptyList())
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(DOKUMENTTYPE_2, null, null, null, mutableListOf(), tidspunkt5, null),
                 )
@@ -178,10 +183,8 @@ internal class HendelseServiceTest {
     @Test
     fun `Hendelse for opplastet vedlegg - samme dokument tilknyttet to saker`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns foldResult(emptyList())
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(DOKUMENTTYPE_1, null, null, null, mutableListOf(DOK_1, DOK_2), tidspunkt4, null),
                     InternalVedlegg(DOKUMENTTYPE_2, null, null, null, mutableListOf(DOK_2, DOK_3), tidspunkt5, null),
@@ -190,7 +193,6 @@ internal class HendelseServiceTest {
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
             assertThat(hendelser).hasSize(2)
-
             assertThat(hendelser[0].hendelseType).isEqualTo(HendelseTekstType.ANTALL_SENDTE_VEDLEGG)
             assertThat(hendelser[0].tidspunkt).isEqualTo(tidspunkt4)
             assertThat(hendelser[0].tekstArgument).isEqualTo("2")
@@ -202,10 +204,8 @@ internal class HendelseServiceTest {
     @Test
     fun `Hendelse for opplastet vedlegg - grupperer opplastinger som har samme tidspunkt`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns foldResult(emptyList())
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(DOKUMENTTYPE_1, null, null, null, mutableListOf(DOK_1), tidspunkt4, null),
                     InternalVedlegg(DOKUMENTTYPE_2, null, null, null, mutableListOf(DOK_2), tidspunkt4, null),
@@ -214,7 +214,6 @@ internal class HendelseServiceTest {
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
             assertThat(hendelser).hasSize(1)
-
             assertThat(hendelser[0].hendelseType).isEqualTo(HendelseTekstType.ANTALL_SENDTE_VEDLEGG)
             assertThat(hendelser[0].tidspunkt).isEqualTo(tidspunkt4)
             assertThat(hendelser[0].tekstArgument).isEqualTo("2")
@@ -223,10 +222,8 @@ internal class HendelseServiceTest {
     @Test
     fun `Hendelse for opplastet vedlegg - grupperer ikke ved millisekund-avvik`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns foldResult(emptyList())
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns
                 mutableListOf(
                     InternalVedlegg(DOKUMENTTYPE_1, null, null, null, mutableListOf(DOK_1), tidspunkt4, null),
                     InternalVedlegg(DOKUMENTTYPE_2, null, null, null, mutableListOf(DOK_2), tidspunkt4.plus(1, ChronoUnit.MILLIS), null),
@@ -240,19 +237,16 @@ internal class HendelseServiceTest {
     @Test
     internal fun `hendelser for utbetalinger - grupper utbetalinger`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
             val time = LocalDateTime.of(2020, 3, 1, 12, 30, 0)
-            model.historikk.addAll(
-                listOf(
-                    utbetalingshendelse(time, UtbetalingsStatus.UTBETALT),
-                    utbetalingshendelse(time.plusMinutes(4).plusSeconds(59), UtbetalingsStatus.UTBETALT),
-                    utbetalingshendelse(time.plusMinutes(5), UtbetalingsStatus.UTBETALT),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        utbetalingshendelse(time, FoldUtbetalingsStatus.UTBETALT),
+                        utbetalingshendelse(time.plusMinutes(4).plusSeconds(59), FoldUtbetalingsStatus.UTBETALT),
+                        utbetalingshendelse(time.plusMinutes(5), FoldUtbetalingsStatus.UTBETALT),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
@@ -264,18 +258,15 @@ internal class HendelseServiceTest {
     @Test
     internal fun `hendelser for utbetalinger - ulike statuser i samme 5-minuttersvindu grupperes ikke`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
             val time = LocalDateTime.of(2020, 3, 1, 12, 30, 0)
-            model.historikk.addAll(
-                listOf(
-                    utbetalingshendelse(time, UtbetalingsStatus.PLANLAGT_UTBETALING),
-                    utbetalingshendelse(time.plusMinutes(1), UtbetalingsStatus.STOPPET),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        utbetalingshendelse(time, FoldUtbetalingsStatus.PLANLAGT_UTBETALING),
+                        utbetalingshendelse(time.plusMinutes(1), FoldUtbetalingsStatus.STOPPET),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
@@ -286,20 +277,17 @@ internal class HendelseServiceTest {
     @Test
     internal fun `hendelser for utbetalinger - alle statusendringer beholdes, inkludert ANNULLERT`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
             val time = LocalDateTime.of(2020, 3, 1, 12, 30, 0)
-            model.historikk.addAll(
-                listOf(
-                    utbetalingshendelse(time, UtbetalingsStatus.PLANLAGT_UTBETALING),
-                    utbetalingshendelse(time.plusMinutes(10), UtbetalingsStatus.UTBETALT),
-                    utbetalingshendelse(time.plusMinutes(20), UtbetalingsStatus.STOPPET),
-                    utbetalingshendelse(time.plusMinutes(30), UtbetalingsStatus.ANNULLERT),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        utbetalingshendelse(time, FoldUtbetalingsStatus.PLANLAGT_UTBETALING),
+                        utbetalingshendelse(time.plusMinutes(10), FoldUtbetalingsStatus.UTBETALT),
+                        utbetalingshendelse(time.plusMinutes(20), FoldUtbetalingsStatus.STOPPET),
+                        utbetalingshendelse(time.plusMinutes(30), FoldUtbetalingsStatus.ANNULLERT),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
@@ -317,19 +305,16 @@ internal class HendelseServiceTest {
     @Test
     internal fun `hendelser for utbetalinger - tilbake til tidligere status i samme 5-minuttersvindu beholdes`() =
         runTest(timeout = 5.seconds) {
-            val model = InternalDigisosSoker(fiksDigisosId = fiksDigisosId.toString())
-
             val time = LocalDateTime.of(2020, 3, 1, 12, 30, 0)
-            model.historikk.addAll(
-                listOf(
-                    utbetalingshendelse(time, UtbetalingsStatus.PLANLAGT_UTBETALING),
-                    utbetalingshendelse(time.plusMinutes(1), UtbetalingsStatus.STOPPET),
-                    utbetalingshendelse(time.plusMinutes(2), UtbetalingsStatus.PLANLAGT_UTBETALING),
-                ),
-            )
-
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<InternalDigisosSoker>()) } returns emptyList()
+            coEvery { innsynFoldService.fold(any()) } returns
+                foldResult(
+                    listOf(
+                        utbetalingshendelse(time, FoldUtbetalingsStatus.PLANLAGT_UTBETALING),
+                        utbetalingshendelse(time.plusMinutes(1), FoldUtbetalingsStatus.STOPPET),
+                        utbetalingshendelse(time.plusMinutes(2), FoldUtbetalingsStatus.PLANLAGT_UTBETALING),
+                    ),
+                )
+            coEvery { vedleggService.hentEttersendteVedlegg(any(), any<Soknad>()) } returns emptyList()
 
             val hendelser = service.hentHendelser(fiksDigisosId.toString()).hendelser
 
@@ -341,8 +326,38 @@ internal class HendelseServiceTest {
             assertThat(hendelser.last().tidspunkt).isEqualTo(time.plusMinutes(2))
         }
 
+    private fun LocalDateTime.toKotlinInstant(): Instant =
+        Instant.fromEpochMilliseconds(atZone(ZoneId.of("Europe/Oslo")).toInstant().toEpochMilli())
+
     private fun utbetalingshendelse(
         tidspunkt: LocalDateTime,
-        status: UtbetalingsStatus,
-    ) = Hendelse(HendelseTekstType.UTBETALINGER_OPPDATERT, tidspunkt, utbetalingsStatus = status)
+        status: FoldUtbetalingsStatus,
+    ) = UtbetalingEndret(tidspunkt.toKotlinInstant(), "ref", status)
+
+    private fun foldResult(hendelser: List<SoknadHendelse>) =
+        FoldResult(
+            soknad =
+                Soknad(
+                    fiksDigisosId = fiksDigisosId.toString(),
+                    navEksternRefId = null,
+                    kommunenummer = "123",
+                    fagsystem = null,
+                    erPapirsoknad = false,
+                    tidspunktSendt = null,
+                    sistEndret = Instant.fromEpochMilliseconds(0),
+                    status = FoldSoknadsStatus.UNDER_BEHANDLING,
+                    mottaker = null,
+                    navKontorHistorikk = emptyList(),
+                    saker = emptyList(),
+                    vedtakUtenSak = emptyList(),
+                    utbetalingerUtenSak = emptyList(),
+                    vilkarUtenSak = emptyList(),
+                    dokumentasjonkravUtenSak = emptyList(),
+                    dokumentasjonEtterspurt = emptyList(),
+                    forvaltningsbrev = emptyList(),
+                    forelopigSvar = null,
+                    originalSoknad = null,
+                ),
+            hendelser = hendelser,
+        )
 }

@@ -1,21 +1,36 @@
 package no.nav.sosialhjelp.innsyn.klage
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.toKotlinLocalDate
+import no.nav.sbl.soknadsosialhjelp.soknad.JsonSoknad
+import no.nav.sosialhjelp.api.fiks.DigisosSak
+import no.nav.sosialhjelp.api.fiks.DokumentInfo
+import no.nav.sosialhjelp.api.fiks.OriginalSoknadNAV
+import no.nav.sosialhjelp.digisos.hendelser.domain.DokumentRef
+import no.nav.sosialhjelp.digisos.hendelser.domain.NavEnhet
+import no.nav.sosialhjelp.digisos.hendelser.domain.Sak
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtfallVedtak
+import no.nav.sosialhjelp.digisos.hendelser.domain.Vedtak
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.Sak
-import no.nav.sosialhjelp.innsyn.domain.SaksStatus
-import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
-import no.nav.sosialhjelp.innsyn.domain.UtfallVedtak
-import no.nav.sosialhjelp.innsyn.domain.Vedtak
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.HendelseFoldService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
+import no.nav.sosialhjelp.innsyn.event.InnsynService
+import no.nav.sosialhjelp.innsyn.navenhet.NorgClient
 import no.nav.sosialhjelp.innsyn.pdl.PdlService
 import no.nav.sosialhjelp.innsyn.pdl.dto.PdlNavn
 import no.nav.sosialhjelp.innsyn.responses.ok_digisossak_response
+import no.nav.sosialhjelp.innsyn.utils.InnsynsfilBuilder
 import no.nav.sosialhjelp.innsyn.utils.sosialhjelpJsonMapper
+import no.nav.sosialhjelp.innsyn.vedlegg.VEDLEGG_KREVES_STATUS
+import no.nav.sosialhjelp.innsyn.vedlegg.VedleggService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,13 +38,14 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.module.kotlin.readValue
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.uuid.toKotlinUuid
 
 class KlageJsonGeneratorTest {
     private val fiksService: FiksService = mockk()
-    private val eventService: EventService = mockk()
+    private val innsynFoldService: InnsynFoldService = mockk()
     private val pdlService: PdlService = mockk()
 
-    private val jsonKlageGenerator: JsonKlageGenerator = JsonKlageGenerator(fiksService, eventService, pdlService)
+    private val jsonKlageGenerator: JsonKlageGenerator = JsonKlageGenerator(fiksService, innsynFoldService, pdlService)
 
     @BeforeEach
     fun setup() {
@@ -39,6 +55,7 @@ class KlageJsonGeneratorTest {
             PdlNavn("Ola", null, "Nordmann")
         coEvery { fiksService.getSoknad(any()) } returns
             sosialhjelpJsonMapper.readValue(ok_digisossak_response)
+        coEvery { innsynFoldService.mottakerNavn(any()) } returns "En navEnhet"
     }
 
     @Test
@@ -46,7 +63,7 @@ class KlageJsonGeneratorTest {
         val fiksDigisosId = UUID.randomUUID()
         val vedtakFilreferanseId = UUID.randomUUID()
 
-        coEvery { eventService.createModel(any()) } returns createModel(fiksDigisosId, vedtakFilreferanseId, enhetsnummer = "1234")
+        coEvery { innsynFoldService.fold(any()) } returns createModel(fiksDigisosId, vedtakFilreferanseId, enhetsnummer = "1234")
 
         val input =
             KlageInput(
@@ -67,10 +84,63 @@ class KlageJsonGeneratorTest {
     }
 
     @Test
+    fun `genererer klage med vedtaksreferansen fra foldet innsynsfil`() =
+        runTest {
+            val id = UUID.randomUUID()
+            val vedtakId = UUID.randomUUID()
+            val digisosSak: DigisosSak = mockk()
+            every { digisosSak.fiksDigisosId } returns id.toString()
+            every { digisosSak.kommunenummer } returns "0301"
+            every { digisosSak.digisosSoker } returns null
+            every { digisosSak.sistEndret } returns 0L
+            every { digisosSak.originalSoknadNAV } returns
+                OriginalSoknadNAV(
+                    navEksternRefId = "ref",
+                    metadata = "metadata",
+                    vedleggMetadata = "vedlegg-metadata",
+                    soknadDokument = DokumentInfo("soknad.pdf", UUID.randomUUID().toString(), 0),
+                    vedlegg = emptyList(),
+                    timestampSendt = System.currentTimeMillis(),
+                )
+            val innsynService: InnsynService = mockk()
+            val vedleggService: VedleggService = mockk()
+            val norgClient: NorgClient = mockk()
+            val soknad: JsonSoknad = mockk()
+            every { soknad.mottaker.enhetsnummer } returns "1234"
+            every { soknad.mottaker.navEnhetsnavn } returns "Nav Test"
+            coEvery { fiksService.getSoknad(id.toString()) } returns digisosSak
+            coEvery { innsynService.hentOriginalSoknad(digisosSak) } returns soknad
+            coEvery { innsynService.hentJsonDigisosSoker(digisosSak) } returns
+                InnsynsfilBuilder()
+                    .addVedtakFattetHendelse(saksreferanse = "sak", vedtaksreferanse = "ny-ref", vedtaksfilId = vedtakId.toString())
+                    .build()
+            coEvery { vedleggService.hentSoknadVedleggMedStatus(VEDLEGG_KREVES_STATUS, digisosSak) } returns emptyList()
+            val foldService =
+                InnsynFoldService(
+                    innsynService,
+                    vedleggService,
+                    HendelseFoldService(StandardTestDispatcher(testScheduler)),
+                    norgClient,
+                )
+
+            val klage =
+                JsonKlageGenerator(
+                    fiksService,
+                    foldService,
+                    pdlService,
+                ).generateJsonKlage(KlageInput(UUID.randomUUID(), vedtakId, "tekst"), id)
+
+            assertThat(klage.vedtakReferanse.referanse).isEqualTo("ny-ref")
+            assertThat(klage.vedtakReferanse.filreferanseId).isEqualTo(vedtakId.toString())
+            assertThat(klage.mottaker.enhetsnummer).isEqualTo("1234")
+            assertThat(klage.mottaker.navEnhetsnavn).isEqualTo("Nav Test")
+        }
+
+    @Test
     suspend fun `Ny saksreferanse brukes i klagen når den finnes`() {
         val fiksDigisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
-        coEvery { eventService.createModel(any()) } returns
+        coEvery { innsynFoldService.fold(any()) } returns
             createModel(fiksDigisosId, vedtakId, enhetsnummer = "1234", nySakReferanse = "ny-saksreferanse")
 
         val jsonKlage = jsonKlageGenerator.generateJsonKlage(KlageInput(UUID.randomUUID(), vedtakId, "tekst"), fiksDigisosId)
@@ -82,7 +152,7 @@ class KlageJsonGeneratorTest {
     suspend fun `Klage avvises når vedtaksreferansen mangler eller er blank`() {
         val vedtakId = UUID.randomUUID()
         for (referanse in listOf(null, "", "  ")) {
-            coEvery { eventService.createModel(any()) } returns createModel(vedtakFilreferanseId = vedtakId, nySakReferanse = referanse)
+            coEvery { innsynFoldService.fold(any()) } returns createModel(vedtakFilreferanseId = vedtakId, nySakReferanse = referanse)
             assertThrows<KlageIkkeTilgjengeligException> {
                 jsonKlageGenerator.generateJsonKlage(KlageInput(UUID.randomUUID(), vedtakId, "tekst"), UUID.randomUUID())
             }
@@ -92,7 +162,7 @@ class KlageJsonGeneratorTest {
     @Test
     suspend fun `Mangler enhetsnummer gir exception`() {
         val id = UUID.randomUUID()
-        coEvery { eventService.createModel(any()) } returns createModel(vedtakFilreferanseId = id, enhetsnummer = " ")
+        coEvery { innsynFoldService.fold(any()) } returns createModel(vedtakFilreferanseId = id, enhetsnummer = " ")
 
         assertThrows<KlageMottakerManglerException> {
             jsonKlageGenerator.generateJsonKlage(KlageInput(UUID.randomUUID(), id, "tekst"), id)
@@ -104,7 +174,7 @@ class KlageJsonGeneratorTest {
         val fiksDigisosId = UUID.randomUUID()
         val vedtakFilreferanseId = UUID.randomUUID()
 
-        coEvery { eventService.createModel(any()) } returns createModel(fiksDigisosId, vedtakFilreferanseId)
+        coEvery { innsynFoldService.fold(any()) } returns createModel(fiksDigisosId, vedtakFilreferanseId)
 
         val input =
             KlageInput(
@@ -128,9 +198,8 @@ class KlageJsonGeneratorTest {
     @Test
     suspend fun `Utløpt klagefrist gir validation exception`() {
         val id = UUID.randomUUID()
-        val model = createModel(vedtakFilreferanseId = id)
-        model.saker.first().vedtak.first().dato = LocalDate.of(2000, 1, 1)
-        coEvery { eventService.createModel(any()) } returns model
+        val model = createModel(vedtakFilreferanseId = id, dato = LocalDate.of(2000, 1, 1))
+        coEvery { innsynFoldService.fold(any()) } returns model
 
         val exception =
             assertThrows<KlageValidationException> {
@@ -145,40 +214,23 @@ private fun createModel(
     vedtakFilreferanseId: UUID = UUID.randomUUID(),
     enhetsnummer: String = " ",
     nySakReferanse: String? = "vedtaksreferanse",
-): InternalDigisosSoker =
-    InternalDigisosSoker(
-        fiksDigisosId = digisosId.toString(),
-        soknadsmottaker =
-            Soknadsmottaker(
-                navEnhetsnummer = enhetsnummer,
-                navEnhetsnavn = "En navEnhet",
-            ),
-    ).apply {
-        saker.add(
-            Sak(
-                "saksreferanse",
-                SaksStatus.FERDIGBEHANDLET,
-                tittel = "tittel på sak",
-                vedtak =
-                    mutableListOf(
-                        Vedtak(
-                            vedtakFilreferanseId.toString(),
-                            "saksreferanse",
-                            nySakReferanse,
-                            UtfallVedtak.DELVIS_INNVILGET,
-                            vedtaksFilUrl = "",
-                            dato = LocalDate.now(),
-                        ),
-                        Vedtak(
-                            UUID.randomUUID().toString(),
-                            "vedtaksreferanse",
-                            null,
-                            UtfallVedtak.DELVIS_INNVILGET,
-                            vedtaksFilUrl = "",
-                            dato = LocalDate.now(),
-                        ),
-                    ),
-                utbetalinger = mutableListOf(),
-            ),
+    dato: LocalDate = LocalDate.now(),
+): FoldResult {
+    val vedtak =
+        Vedtak(
+            DokumentRef.Dokumentlager(vedtakFilreferanseId.toKotlinUuid()),
+            UtfallVedtak.DELVIS_INNVILGET,
+            dato.toKotlinLocalDate(),
+            nySakReferanse,
         )
-    }
+    val sak: Sak = mockk()
+    val soknad: Soknad = mockk()
+    val result: FoldResult = mockk()
+    every { sak.vedtak } returns listOf(vedtak)
+    every { soknad.fiksDigisosId } returns digisosId.toString()
+    every { soknad.mottaker } returns NavEnhet(enhetsnummer, "En navEnhet")
+    every { soknad.saker } returns listOf(sak)
+    every { soknad.vedtakUtenSak } returns emptyList()
+    every { result.soknad } returns soknad
+    return result
+}

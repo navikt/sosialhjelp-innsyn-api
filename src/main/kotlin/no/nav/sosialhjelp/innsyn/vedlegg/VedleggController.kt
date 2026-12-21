@@ -5,7 +5,7 @@ import kotlinx.coroutines.reactor.awaitSingle
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedlegg
 import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
 import no.nav.sosialhjelp.innsyn.utils.hentDokumentlagerUrl
 import no.nav.sosialhjelp.innsyn.vedlegg.dto.VedleggResponse
@@ -26,7 +26,7 @@ class VedleggController(
     private val vedleggService: VedleggService,
     private val clientProperties: ClientProperties,
     private val tilgangskontroll: TilgangskontrollService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val fiksService: FiksService,
 ) {
     @GetMapping("/{fiksDigisosId}/vedlegg", produces = ["application/json;charset=UTF-8"])
@@ -35,7 +35,7 @@ class VedleggController(
     ): ResponseEntity<List<VedleggResponse>> {
         tilgangskontroll.sjekkTilgang()
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
+        val model = innsynFoldService.fold(digisosSak).soknad
 
         val internalVedleggList: List<InternalVedlegg> = vedleggService.hentAlleOpplastedeVedlegg(digisosSak, model)
         if (internalVedleggList.isEmpty()) {

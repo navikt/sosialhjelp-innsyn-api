@@ -1,18 +1,23 @@
 package no.nav.sosialhjelp.innsyn.saksoversikt
 
+import kotlinx.datetime.toJavaLocalDate
 import no.nav.sosialhjelp.api.fiks.exceptions.FiksException
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.SoknadsStatusEndret
+import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.DokumentasjonkravResponse
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.OppgaveResponseBeta
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.OppgaveService
 import no.nav.sosialhjelp.innsyn.digisossak.oppgaver.VilkarResponse
+import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.DEFAULT_SAK_TITTEL
 import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.toVedtakDto
-import no.nav.sosialhjelp.innsyn.domain.HendelseTekstType
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
+import no.nav.sosialhjelp.innsyn.domain.ForelopigSvar
 import no.nav.sosialhjelp.innsyn.domain.SaksStatus
-import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.domain.SoknadsStatus
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
+import no.nav.sosialhjelp.innsyn.utils.hentDokumentUrl
 import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
@@ -20,15 +25,19 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import java.time.LocalDate
+import no.nav.sosialhjelp.digisos.hendelser.domain.SaksStatus as FoldSaksStatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.SoknadsStatus as FoldSoknadsStatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtbetalingsStatus as FoldUtbetalingsStatus
 
 @RestController
 @RequestMapping("/api/v1/innsyn")
 class SaksOversiktController(
     private val saksOversiktService: SaksOversiktService,
     private val fiksService: FiksService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val oppgaveService: OppgaveService,
     private val tilgangskontroll: TilgangskontrollService,
+    private val clientProperties: ClientProperties,
 ) {
     @GetMapping("/saker")
     suspend fun hentAlleSaker(): ResponseEntity<List<SaksListeResponse>> {
@@ -51,30 +60,39 @@ class SaksOversiktController(
         tilgangskontroll.sjekkTilgang()
 
         val sak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createSaksoversiktModel(sak)
+        val foldResult = innsynFoldService.foldSaksoversikt(sak)
+        val model = foldResult.soknad
         val oppgaver = hentNyeOppgaver(model, sak.fiksDigisosId)
         val vilkar = hentNyeVilkar(model, sak.fiksDigisosId)
         val dokkrav = hentNyeDokumentasjonkrav(model, sak.fiksDigisosId)
         val antallNyeVilkarOgDokumentasjonkrav = hentAntallNyeVilkarOgDokumentasjonkrav(model, sak.fiksDigisosId)
         val mottattTidspunkt =
-            model.historikk
-                .firstOrNull {
-                    it.hendelseType in
-                        listOf(
-                            HendelseTekstType.SOKNAD_MOTTATT_MED_KOMMUNENAVN,
-                            HendelseTekstType.SOKNAD_MOTTATT_UTEN_KOMMUNENAVN,
-                        )
-                }?.tidspunkt
+            foldResult.hendelser
+                .filterIsInstance<SoknadsStatusEndret>()
+                .firstOrNull { it.status == FoldSoknadsStatus.MOTTATT }
+                ?.tidspunkt
+                ?.let { unixToLocalDateTime(it.toEpochMilliseconds()) }
 
         val soknadOpprettet =
             sak.originalSoknadNAV?.timestampSendt?.let { timestamp ->
                 unixToLocalDateTime(timestamp)
             }
         val sistOppdatert = unixToLocalDateTime(setOfNotNull(sak.digisosSoker?.timestampSistOppdatert, sak.sistEndret).max())
+        val forelopigSvar =
+            model.forelopigSvar?.let {
+                ForelopigSvar(
+                    harMottattForelopigSvar = true,
+                    link = hentDokumentUrl(clientProperties, it.dokumentRef),
+                    timestamp = unixToLocalDateTime(it.tidspunkt.toEpochMilliseconds()),
+                )
+            } ?: ForelopigSvar(false, null)
         return SaksDetaljerResponse(
             fiksDigisosId = sak.fiksDigisosId,
-            soknadTittel = model.getNavn(),
-            status = model.status,
+            soknadTittel =
+                model.saker
+                    .filter { it.saksStatus != FoldSaksStatus.FEILREGISTRERT }
+                    .joinToString { it.tittel ?: DEFAULT_SAK_TITTEL },
+            status = SoknadsStatus.valueOf(model.avledetStatus.name),
             antallNyeOppgaver =
                 oppgaver.filter { it.erFraInnsyn }.size +
                     antallNyeVilkarOgDokumentasjonkrav,
@@ -82,14 +100,14 @@ class SaksOversiktController(
             dokumentasjonEtterspurt = oppgaver.isNotEmpty(),
             dokumentasjonkrav = dokkrav.sumOf { it.dokumentasjonkravElementer.size } > 0,
             vilkar = vilkar.isNotEmpty(),
-            forelopigSvar = model.forelopigSvar,
+            forelopigSvar = forelopigSvar,
             saker =
-                model.saker.map { sak ->
+                model.saker.map { sakModel ->
                     SaksDetaljerResponse.Sak(
-                        sak.vedtak.size,
-                        sak.vedtak.map { it.toVedtakDto() },
-                        if (sak.vedtak.isEmpty()) {
-                            sak.saksStatus ?: SaksStatus.UNDER_BEHANDLING
+                        sakModel.vedtak.size,
+                        sakModel.vedtak.map { it.toVedtakDto(clientProperties) },
+                        if (sakModel.vedtak.isEmpty()) {
+                            sakModel.saksStatus?.let { SaksStatus.valueOf(it.name) } ?: SaksStatus.UNDER_BEHANDLING
                         } else {
                             SaksStatus.FERDIGBEHANDLET
                         },
@@ -104,18 +122,19 @@ class SaksOversiktController(
     }
 
     private suspend fun hentAntallNyeVilkarOgDokumentasjonkrav(
-        model: InternalDigisosSoker,
+        model: Soknad,
         fiksDigisosId: String,
     ): Int {
         // Alle vilkår og dokumentasjonskrav fjernes hvis alle utbetalinger har status utbetalt/annullert og er forbigått utbetalingsperioden med 21 dager
+        val alleUtbetalinger = model.saker.flatMap { it.utbetalinger } + model.utbetalingerUtenSak
         val filterUtbetalinger =
-            model.utbetalinger
+            alleUtbetalinger
                 .filter { utbetaling ->
-                    utbetaling.status == UtbetalingsStatus.UTBETALT || utbetaling.status == UtbetalingsStatus.ANNULLERT
-                }.filter { utbetaling -> utbetaling.tom?.isBefore(LocalDate.now().minusDays(21)) ?: false }
+                    utbetaling.status == FoldUtbetalingsStatus.UTBETALT || utbetaling.status == FoldUtbetalingsStatus.ANNULLERT
+                }.filter { utbetaling -> utbetaling.tom?.toJavaLocalDate()?.isBefore(LocalDate.now().minusDays(21)) ?: false }
 
         return when {
-            model.utbetalinger.isNotEmpty() && model.utbetalinger.size == filterUtbetalinger.size -> {
+            alleUtbetalinger.isNotEmpty() && alleUtbetalinger.size == filterUtbetalinger.size -> {
                 0
             }
 
@@ -127,29 +146,29 @@ class SaksOversiktController(
     }
 
     private suspend fun hentNyeOppgaver(
-        model: InternalDigisosSoker,
+        model: Soknad,
         fiksDigisosId: String,
     ): List<OppgaveResponseBeta> =
         when {
-            model.oppgaver.isEmpty() -> emptyList()
+            model.dokumentasjonEtterspurt.isEmpty() -> emptyList()
             else -> oppgaveService.hentOppgaverBeta(fiksDigisosId).filter { !it.erLastetOpp }
         }
 
     private suspend fun hentNyeVilkar(
-        model: InternalDigisosSoker,
+        model: Soknad,
         fiksDigisosId: String,
     ): List<VilkarResponse> =
         when {
-            model.vilkar.isEmpty() -> emptyList()
+            model.saker.all { it.vilkar.isEmpty() } && model.vilkarUtenSak.isEmpty() -> emptyList()
             else -> oppgaveService.getVilkar(fiksDigisosId)
         }
 
     private suspend fun hentNyeDokumentasjonkrav(
-        model: InternalDigisosSoker,
+        model: Soknad,
         fiksDigisosId: String,
     ): List<DokumentasjonkravResponse> =
         when {
-            model.dokumentasjonkrav.isEmpty() -> emptyList()
+            model.saker.all { it.dokumentasjonkrav.isEmpty() } && model.dokumentasjonkravUtenSak.isEmpty() -> emptyList()
             else -> oppgaveService.getDokumentasjonkrav(fiksDigisosId)
         }
 }

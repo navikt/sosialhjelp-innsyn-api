@@ -1,23 +1,25 @@
 package no.nav.sosialhjelp.innsyn.digisossak.soknadsstatus
 
 import no.nav.sosialhjelp.api.fiks.OriginalSoknadNAV
+import no.nav.sosialhjelp.digisos.hendelser.domain.SaksStatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
 import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
+import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.DEFAULT_SAK_TITTEL
 import no.nav.sosialhjelp.innsyn.domain.HendelseTekstType
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.SaksStatus
 import no.nav.sosialhjelp.innsyn.domain.SoknadsStatus
 import no.nav.sosialhjelp.innsyn.domain.UrlResponse
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.kommuneinfo.KommuneService
 import no.nav.sosialhjelp.innsyn.utils.hentDokumentlagerUrl
+import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.springframework.stereotype.Component
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 @Component
 class SoknadsStatusService(
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val fiksService: FiksService,
     private val kommuneService: KommuneService,
     private val clientProperties: ClientProperties,
@@ -38,16 +40,16 @@ class SoknadsStatusService(
 
     suspend fun hentSoknadsStatus(fiksDigisosId: String): UtvidetSoknadsStatus {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        val status = model.status
+        val model = innsynFoldService.foldSoknadsStatus(digisosSak).soknad
+        val status = SoknadsStatus.valueOf(model.avledetStatus.name)
 
         val erInnsynDeaktivertForKommune = kommuneService.erInnsynDeaktivertForKommune(fiksDigisosId)
         val dokumentlagerId: String? = digisosSak.originalSoknadNAV?.soknadDokument?.dokumentlagerDokumentId
 
         return UtvidetSoknadsStatus(
             status = status,
-            tidspunktSendt = model.tidspunktSendt,
-            navKontor = model.soknadsmottaker?.navEnhetsnavn?.takeIf { erInnsynDeaktivertForKommune },
+            tidspunktSendt = model.tidspunktSendt?.let { unixToLocalDateTime(it.toEpochMilliseconds()) },
+            navKontor = if (erInnsynDeaktivertForKommune) innsynFoldService.mottakerNavn(model) else null,
             soknadUrl =
                 dokumentlagerId
                     ?.let {
@@ -62,11 +64,11 @@ class SoknadsStatusService(
         )
     }
 
-    private fun hentNavn(model: InternalDigisosSoker): String? =
+    private fun hentNavn(model: Soknad): String? =
         model.saker
             .filter {
-                SaksStatus.FEILREGISTRERT != it.saksStatus
-            }.mapNotNull { it.tittel }
+                it.saksStatus != SaksStatus.FEILREGISTRERT
+            }.mapNotNull { it.tittel ?: DEFAULT_SAK_TITTEL.takeIf { _ -> it.saksStatus == null && it.vedtak.isNotEmpty() } }
             .takeIf { it.isNotEmpty() }
             ?.joinToString { it }
 

@@ -8,10 +8,11 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.runBlocking
 import no.nav.sosialhjelp.api.fiks.DigisosSak
+import no.nav.sosialhjelp.digisos.hendelser.domain.NavEnhet
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.responses.ok_digisossak_response
 import no.nav.sosialhjelp.innsyn.utils.sosialhjelpJsonMapper
 import org.assertj.core.api.Assertions.assertThat
@@ -21,16 +22,19 @@ import java.util.UUID
 
 class KlageTilgangServiceTest {
     private val fiksService: FiksService = mockk()
-    private val eventService: EventService = mockk()
+    private val innsynFoldService: InnsynFoldService = mockk()
     private val unleash: Unleash = mockk()
-    private val service = KlageTilgangService(fiksService, eventService, unleash)
+    private val service = KlageTilgangService(fiksService, innsynFoldService, unleash)
 
     private fun mottaker(enhetsnummer: String?) {
         val digisosSak = sosialhjelpJsonMapper.readValue<DigisosSak>(ok_digisossak_response)
         every { unleash.more().featureToggleNames } returns listOf(KlageTilgangService.KLAGE_TOGGLE)
         coEvery { fiksService.getSoknad(any()) } returns digisosSak
-        coEvery { eventService.createModel(any()) } returns
-            InternalDigisosSoker(fiksDigisosId = digisosSak.fiksDigisosId, soknadsmottaker = Soknadsmottaker(enhetsnummer, "Enhet"))
+        val soknad: Soknad = mockk()
+        val foldResult: FoldResult = mockk()
+        every { soknad.mottaker } returns enhetsnummer?.let { NavEnhet(it, "Enhet") }
+        every { foldResult.soknad } returns soknad
+        coEvery { innsynFoldService.fold(any()) } returns foldResult
     }
 
     @Test
@@ -64,5 +68,16 @@ class KlageTilgangServiceTest {
             assertThat(service.kanSendeKlage(UUID.randomUUID())).isFalse()
             assertThat(ctx.captured.properties).doesNotContainKey("enhetsnummer")
             assertThat(ctx.captured.properties).containsKey("kommunenummer")
+        }
+
+    @Test
+    fun `blankt enhetsnummer sendes ikke i context`() =
+        runBlocking<Unit> {
+            mottaker(" ")
+            val ctx = slot<UnleashContext>()
+            every { unleash.isEnabled(any<String>(), capture(ctx)) } returns false
+
+            assertThat(service.kanSendeKlage(UUID.randomUUID())).isFalse()
+            assertThat(ctx.captured.properties).doesNotContainKey("enhetsnummer")
         }
 }

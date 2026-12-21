@@ -5,10 +5,12 @@ import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import no.nav.sosialhjelp.digisos.hendelser.domain.SaksStatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.Utbetaling
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtbetalingsStatus
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.Utbetaling
-import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.digisossak.saksstatus.DEFAULT_SAK_TITTEL
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.utils.logger
 import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.springframework.stereotype.Service
@@ -33,7 +35,7 @@ private data class SoknadMedUtbetalinger(
 @Service("UtbetalingService2")
 class UtbetalingerService(
     private val fiksService: FiksService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val unleash: Unleash,
     private val meterRegistry: MeterRegistry,
 ) {
@@ -47,41 +49,31 @@ class UtbetalingerService(
         }
 
         val newBulkApiEnabled = unleash.isEnabled("sosialhjelp.innsyn.fiks.bulk")
-        val soknader =
+        val foldedeSoknader =
             if (newBulkApiEnabled) {
-                val idToSak = digisosSaker.associateBy { it.fiksDigisosId }
-                eventService.hentAlleUtbetalingerBulk(digisosSaker).map { model ->
-                    val fiksDigisosId = model.fiksDigisosId ?: "".also { log.warn("Manglende fiksDigisosId på model") }
-                    val utbetalinger =
-                        model.utbetalinger
-                            .filter { it.status != UtbetalingsStatus.ANNULLERT }
-                            .filter { it.utbetalingsDato != null || it.forfallsDato != null }
-                    val datoSendt =
-                        idToSak[model.fiksDigisosId]
-                            ?.originalSoknadNAV
-                            ?.timestampSendt
-                            ?.takeIf { it != 0L }
-                            ?.let { unixToLocalDateTime(it) }
-                    SoknadMedUtbetalinger(SoknadRef(fiksDigisosId, model.getNavn(), datoSendt), utbetalinger)
-                }
+                innsynFoldService.foldUtbetalingerBulk(digisosSaker)
             } else {
                 coroutineScope {
                     digisosSaker
-                        .map { digisosSak -> async { digisosSak to eventService.hentAlleUtbetalinger(digisosSak) } }
+                        .map { digisosSak -> async { digisosSak to innsynFoldService.foldUtbetalinger(digisosSak) } }
                         .awaitAll()
-                }.map { (digisosSak, model) ->
-                    val fiksDigisosId = model.fiksDigisosId ?: "".also { log.warn("Manglende fiksDigisosId på model") }
-                    val utbetalinger =
-                        model.utbetalinger
-                            .filter { it.status != UtbetalingsStatus.ANNULLERT }
-                            .filter { it.utbetalingsDato != null || it.forfallsDato != null }
-                    val datoSendt =
-                        digisosSak.originalSoknadNAV
-                            ?.timestampSendt
-                            ?.takeIf { it != 0L }
-                            ?.let { unixToLocalDateTime(it) }
-                    SoknadMedUtbetalinger(SoknadRef(fiksDigisosId, model.getNavn(), datoSendt), utbetalinger)
                 }
+            }
+        val soknader =
+            foldedeSoknader.map { (digisosSak, result) ->
+                val soknad = result.soknad
+                val utbetalinger =
+                    (soknad.saker.flatMap { it.utbetalinger } + soknad.utbetalingerUtenSak)
+                        .sortedBy { it.sistEndret }
+                        .filter { it.status != UtbetalingsStatus.ANNULLERT }
+                        .filter { it.utbetalingsDato != null || it.forfallsDato != null }
+                val datoSendt = digisosSak.originalSoknadNAV?.timestampSendt?.takeIf { it != 0L }?.let { unixToLocalDateTime(it) }
+                val tittel =
+                    soknad.saker.filter { it.saksStatus != SaksStatus.FEILREGISTRERT }.joinToString {
+                        it.tittel
+                            ?: DEFAULT_SAK_TITTEL
+                    }
+                SoknadMedUtbetalinger(SoknadRef(soknad.fiksDigisosId, tittel, datoSendt), utbetalinger)
             }
         val soknaderPerReferanse: Map<String, List<SoknadRef>> =
             soknader

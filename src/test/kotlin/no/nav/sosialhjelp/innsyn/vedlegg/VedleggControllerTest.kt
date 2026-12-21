@@ -8,10 +8,11 @@ import io.mockk.just
 import io.mockk.mockk
 import no.nav.sosialhjelp.api.fiks.DigisosSak
 import no.nav.sosialhjelp.api.fiks.DokumentInfo
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
 import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.tilgang.TilgangskontrollService
 import no.nav.sosialhjelp.innsyn.utils.runTestWithToken
 import no.nav.sosialhjelp.innsyn.vedlegg.dto.VedleggResponse
@@ -31,17 +32,17 @@ internal class VedleggControllerTest {
     private val vedleggService: VedleggService = mockk()
     private val clientProperties: ClientProperties = mockk(relaxed = true)
     private val tilgangskontroll: TilgangskontrollService = mockk()
-    private val eventService: EventService = mockk()
+    private val innsynFoldService: InnsynFoldService = mockk()
     private val fiksService: FiksService = mockk()
     private val digisosSak: DigisosSak = mockk()
-    private val model: InternalDigisosSoker = mockk()
+    private val model: Soknad = mockk()
 
     private val controller =
         VedleggController(
             vedleggService,
             clientProperties,
             tilgangskontroll,
-            eventService,
+            innsynFoldService,
             fiksService,
         )
 
@@ -71,8 +72,8 @@ internal class VedleggControllerTest {
     fun `skal mappe fra InternalVedleggList til VedleggResponseList`() =
         runTestWithToken {
             coEvery { fiksService.getSoknad(any()) } returns digisosSak
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentAlleOpplastedeVedlegg(any(), any()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns FoldResult(model, emptyList())
+            coEvery { vedleggService.hentAlleOpplastedeVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(
                         dokumenttype,
@@ -107,8 +108,8 @@ internal class VedleggControllerTest {
         runTestWithToken {
             val now = LocalDateTime.now()
             coEvery { fiksService.getSoknad(any()) } returns digisosSak
-            coEvery { eventService.createModel(any()) } returns model
-            coEvery { vedleggService.hentAlleOpplastedeVedlegg(any(), any()) } returns
+            coEvery { innsynFoldService.fold(any()) } returns FoldResult(model, emptyList())
+            coEvery { vedleggService.hentAlleOpplastedeVedlegg(any(), any<Soknad>()) } returns
                 listOf(
                     InternalVedlegg(
                         dokumenttype,

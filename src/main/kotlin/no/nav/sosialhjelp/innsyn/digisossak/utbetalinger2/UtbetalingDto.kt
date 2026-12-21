@@ -2,7 +2,9 @@ package no.nav.sosialhjelp.innsyn.digisossak.utbetalinger2
 
 import com.fasterxml.jackson.annotation.JsonFormat
 import io.swagger.v3.oas.annotations.media.Schema
-import no.nav.sosialhjelp.innsyn.domain.Utbetaling
+import kotlinx.datetime.toJavaLocalDate
+import no.nav.sosialhjelp.digisos.hendelser.domain.Utbetaling
+import no.nav.sosialhjelp.digisos.hendelser.domain.belopAsBigDecimal
 import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -44,13 +46,13 @@ fun Utbetaling.toDto(
 ) = UtbetalingDto(
     referanse = this.referanse,
     tittel = this.beskrivelse ?: UTBETALING_DEFAULT_TITTEL,
-    belop = this.belop,
-    utbetalingsdato = this.utbetalingsDato,
-    forfallsdato = this.forfallsDato,
-    status = this.status,
+    belop = this.belopAsBigDecimal,
+    utbetalingsdato = this.utbetalingsDato?.toJavaLocalDate(),
+    forfallsdato = this.forfallsDato?.toJavaLocalDate(),
+    status = UtbetalingsStatus.valueOf(this.status.name),
     fiksDigisosId = fiksDigisosId,
-    fom = this.fom,
-    tom = this.tom,
+    fom = this.fom?.toJavaLocalDate(),
+    tom = this.tom?.toJavaLocalDate(),
     mottaker = this.mottaker,
     annenMottaker = this.annenMottaker,
     kontonummer = this.kontonummer,

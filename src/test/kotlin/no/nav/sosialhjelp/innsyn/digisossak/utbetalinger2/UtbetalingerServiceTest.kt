@@ -6,24 +6,24 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
 import no.nav.sosialhjelp.api.fiks.DigisosSak
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.Utbetaling
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtbetalingsStatus
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.Utbetaling
-import no.nav.sosialhjelp.innsyn.domain.UtbetalingsStatus
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import java.math.BigDecimal
-import java.time.LocalDate
-import java.time.LocalDateTime
+import kotlin.time.Instant
 
 class UtbetalingerServiceTest {
     private val fiksService = mockk<FiksService>()
-    private val eventService = mockk<EventService>()
+    private val innsynFoldService = mockk<InnsynFoldService>()
     private val unleash = mockk<Unleash>()
     private val meterRegistry = SimpleMeterRegistry()
-    private val service = UtbetalingerService(fiksService, eventService, unleash, meterRegistry)
+    private val service = UtbetalingerService(fiksService, innsynFoldService, unleash, meterRegistry)
 
     private fun sak(
         id: String,
@@ -33,25 +33,26 @@ class UtbetalingerServiceTest {
         every { kommunenummer } returns kommune
     }
 
-    private fun utbetaling(referanse: String) =
-        Utbetaling(
-            referanse = referanse,
-            status = UtbetalingsStatus.UTBETALT,
-            belop = BigDecimal.TEN,
-            beskrivelse = null,
-            forfallsDato = LocalDate.now(),
-            utbetalingsDato = LocalDate.now(),
-            stoppetDato = null,
-            fom = null,
-            tom = null,
-            mottaker = null,
-            annenMottaker = false,
-            kontonummer = null,
-            utbetalingsmetode = null,
-            vilkar = mutableListOf(),
-            dokumentasjonkrav = mutableListOf(),
-            datoHendelse = LocalDateTime.now(),
-        )
+    private fun utbetaling(referanse: String): Utbetaling =
+        mockk {
+            every { this@mockk.referanse } returns referanse
+            every { status } returns UtbetalingsStatus.UTBETALT
+            every { utbetalingsDato } returns LocalDate(2026, 1, 1)
+            every { sistEndret } returns Instant.fromEpochMilliseconds(0)
+        }
+
+    private fun model(
+        id: String,
+        vararg utbetalinger: Utbetaling,
+    ): FoldResult {
+        val soknad: Soknad = mockk()
+        val result: FoldResult = mockk()
+        every { soknad.fiksDigisosId } returns id
+        every { soknad.saker } returns emptyList()
+        every { soknad.utbetalingerUtenSak } returns utbetalinger.toList()
+        every { result.soknad } returns soknad
+        return result
+    }
 
     private fun counter(kommune: String) = meterRegistry.counter("innsyn_utbetalinger_hentet_total", "kommunenummer", kommune).count()
 
@@ -60,13 +61,13 @@ class UtbetalingerServiceTest {
         listOf(true, false).forEach { bulk ->
             val a = sak("a", "0301")
             val b = sak("b", "1103")
-            val ma = InternalDigisosSoker(fiksDigisosId = "a", utbetalinger = mutableListOf(utbetaling("1"), utbetaling("2")))
-            val mb = InternalDigisosSoker(fiksDigisosId = "b", utbetalinger = mutableListOf(utbetaling("3")))
+            val ma = model("a", utbetaling("1"), utbetaling("2"))
+            val mb = model("b", utbetaling("3"))
             coEvery { fiksService.getAllSoknader() } returns listOf(a, b)
             every { unleash.isEnabled(any<String>()) } returns bulk
-            coEvery { eventService.hentAlleUtbetalingerBulk(any()) } returns listOf(ma, mb)
-            coEvery { eventService.hentAlleUtbetalinger(a) } returns ma
-            coEvery { eventService.hentAlleUtbetalinger(b) } returns mb
+            coEvery { innsynFoldService.foldUtbetalingerBulk(any()) } returns listOf(a to ma, b to mb)
+            coEvery { innsynFoldService.foldUtbetalinger(a) } returns ma
+            coEvery { innsynFoldService.foldUtbetalinger(b) } returns mb
 
             val before0301 = counter("0301")
             val before1103 = counter("1103")
@@ -81,11 +82,11 @@ class UtbetalingerServiceTest {
     fun `samme referanse i flere saker telles en gang`() {
         val a = sak("a", "0301")
         val b = sak("b", "1103")
-        val ma = InternalDigisosSoker(fiksDigisosId = "a", utbetalinger = mutableListOf(utbetaling("1")))
-        val mb = InternalDigisosSoker(fiksDigisosId = "b", utbetalinger = mutableListOf(utbetaling("1")))
+        val ma = model("a", utbetaling("1"))
+        val mb = model("b", utbetaling("1"))
         coEvery { fiksService.getAllSoknader() } returns listOf(a, b)
         every { unleash.isEnabled(any<String>()) } returns true
-        coEvery { eventService.hentAlleUtbetalingerBulk(any()) } returns listOf(ma, mb)
+        coEvery { innsynFoldService.foldUtbetalingerBulk(any()) } returns listOf(a to ma, b to mb)
 
         runBlocking { service.hentUtbetalinger() }
 

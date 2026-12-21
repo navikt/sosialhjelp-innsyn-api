@@ -10,6 +10,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
+import kotlinx.datetime.toKotlinLocalDate
 import no.nav.sbl.soknadsosialhjelp.klage.JsonAutentisering
 import no.nav.sbl.soknadsosialhjelp.klage.JsonBegrunnelse
 import no.nav.sbl.soknadsosialhjelp.klage.JsonKlage
@@ -22,16 +23,14 @@ import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedleggSpesifikasjon
 import no.nav.sosialhjelp.api.fiks.DigisosSak
 import no.nav.sosialhjelp.api.fiks.DigisosSoker
 import no.nav.sosialhjelp.api.fiks.KommuneInfo
+import no.nav.sosialhjelp.digisos.hendelser.domain.DokumentRef
+import no.nav.sosialhjelp.digisos.hendelser.domain.NavEnhet
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.fold.FoldResult
 import no.nav.sosialhjelp.innsyn.app.exceptions.FrontendErrorMessage
 import no.nav.sosialhjelp.innsyn.app.exceptions.FrontendErrorType
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.domain.Sak
-import no.nav.sosialhjelp.innsyn.domain.SaksStatus
-import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
-import no.nav.sosialhjelp.innsyn.domain.UtfallVedtak
-import no.nav.sosialhjelp.innsyn.domain.Vedtak
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.klage.KlageDto
 import no.nav.sosialhjelp.innsyn.klage.KlageInput
 import no.nav.sosialhjelp.innsyn.klage.KlageMetricsService
@@ -70,6 +69,10 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.time.Clock
+import kotlin.uuid.toKotlinUuid
+import no.nav.sosialhjelp.digisos.hendelser.domain.Sak as FoldedSak
+import no.nav.sosialhjelp.digisos.hendelser.domain.UtfallVedtak as FoldedUtfallVedtak
+import no.nav.sosialhjelp.digisos.hendelser.domain.Vedtak as FoldedVedtak
 
 class KlageIntegrationTest : AbstractIntegrationTest() {
     @Autowired
@@ -78,6 +81,12 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     @BeforeEach
     fun enableKlageToggle() {
         (unleash as FakeUnleash).enableAll()
+        val soknad: Soknad = mockk()
+        val resultat: FoldResult = mockk()
+        every { soknad.mottaker } returns NavEnhet("12345678", "Nav Testenhet")
+        every { resultat.soknad } returns soknad
+        coEvery { innsynFoldService.fold(any()) } returns resultat
+        coEvery { innsynFoldService.mottakerNavn(any()) } returns "Nav Testenhet"
     }
 
     @AfterEach
@@ -98,7 +107,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     private lateinit var pdlClient: PdlClient
 
     @MockkBean
-    private lateinit var eventService: EventService
+    private lateinit var innsynFoldService: InnsynFoldService
 
     @MockkBean
     private lateinit var uploadClient: UploadClient
@@ -114,10 +123,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
         val klageId = UUID.randomUUID()
-        val model = createModel(digisosId, vedtakId)
-        val vedtak = model.saker.single().vedtak.single()
-        model.saker.single().vedtak[0] = vedtak.copy(nySakReferanse = null)
-        coEvery { eventService.createModel(any()) } returns model
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId, vedtakId, vedtaksreferanse = null)
         coEvery { fiksService.getSoknad(any()) } returns createDigisosSak()
         coEvery { uploadClient.getVedleggJson(klageId, klageId) } returns JsonVedleggSpesifikasjon()
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
@@ -138,7 +144,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val klageId = UUID.randomUUID()
         val vedtakFilreferanseId = UUID.randomUUID()
 
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId, vedtakFilreferanseId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId, vedtakFilreferanseId)
 
         coEvery { pdlClient.getPerson(any()) } returns createPdlPerson()
 
@@ -298,7 +304,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     fun `innsending av klage gir 403 nar toggle er av`() {
         val digisosId = UUID.randomUUID()
         (unleash as FakeUnleash).enableAllExcept(KlageTilgangService.KLAGE_TOGGLE)
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId)
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
             KommuneInfo(
                 kommunenummer = "1234",
@@ -322,7 +328,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
     @Test
     fun `innsending av klage gir 503 nar kommune har deaktivert mottak`() {
         val digisosId = UUID.randomUUID()
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId)
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
             KommuneInfo(
                 kommunenummer = "1234",
@@ -354,7 +360,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
 
         coEvery { fiksService.getSoknad(any()) } returns createDigisosSak()
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId)
         coEvery { uploadClient.getVedleggJson(any(), any()) } returns JsonVedleggSpesifikasjon()
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
             KommuneInfo(
@@ -386,7 +392,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
 
         coEvery { fiksService.getSoknad(any()) } returns createDigisosSak()
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId)
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
             KommuneInfo(
                 kommunenummer = "1234",
@@ -424,7 +430,7 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val vedtakId = UUID.randomUUID()
 
         coEvery { fiksService.getSoknad(any()) } returns createDigisosSak()
-        coEvery { eventService.createModel(any()) } returns createModel(digisosId, vedtakId)
+        coEvery { innsynFoldService.fold(any()) } returns createFoldResult(digisosId, vedtakId)
         coEvery { pdlClient.getPerson(any()) } returns createPdlPerson()
         coEvery { uploadClient.getVedleggJson(klageId, klageId) } returns JsonVedleggSpesifikasjon()
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
@@ -456,11 +462,9 @@ class KlageIntegrationTest : AbstractIntegrationTest() {
         val digisosId = UUID.randomUUID()
         val klageId = UUID.randomUUID()
         val vedtakId = UUID.randomUUID()
-        val model = createModel(digisosId, vedtakId)
-        model.saker.first().vedtak.first().dato = LocalDate.of(2000, 1, 1)
-
         coEvery { fiksService.getSoknad(any()) } returns createDigisosSak()
-        coEvery { eventService.createModel(any()) } returns model
+        coEvery { innsynFoldService.fold(any()) } returns
+            createFoldResult(digisosId, vedtakId, dato = LocalDate.of(2000, 1, 1))
         coEvery { uploadClient.getVedleggJson(klageId, klageId) } returns JsonVedleggSpesifikasjon()
         coEvery { kommuneInfoClient.getKommuneInfo(any()) } returns
             KommuneInfo(
@@ -582,35 +586,28 @@ fun createPdlPerson(): PdlPerson =
         navn = listOf(PdlNavn("Ola", null, "Nordmann")),
     )
 
-private fun createModel(
+private fun createFoldResult(
     fiksDigisosId: UUID,
     filreferanseId: UUID = UUID.randomUUID(),
-): InternalDigisosSoker =
-    InternalDigisosSoker(
-        fiksDigisosId = fiksDigisosId.toString(),
-        soknadsmottaker =
-            Soknadsmottaker(
-                navEnhetsnummer = "12345678",
-                navEnhetsnavn = "Nav Testenhet",
-            ),
-    ).apply {
-        saker.add(
-            Sak(
-                "saksreferanse",
-                SaksStatus.FERDIGBEHANDLET,
-                tittel = "tittel på sak",
-                vedtak =
-                    mutableListOf(
-                        Vedtak(
-                            filreferanseId.toString(),
-                            "vedtaksreferanse",
-                            "vedtaksreferanse",
-                            UtfallVedtak.DELVIS_INNVILGET,
-                            vedtaksFilUrl = "",
-                            dato = LocalDate.now(),
-                        ),
-                    ),
-                utbetalinger = mutableListOf(),
+    vedtaksreferanse: String? = "vedtaksreferanse",
+    dato: LocalDate = LocalDate.now(),
+): FoldResult {
+    val soknad: Soknad = mockk()
+    val result: FoldResult = mockk()
+    val foldedSak: FoldedSak = mockk()
+    every { foldedSak.vedtak } returns
+        listOf(
+            FoldedVedtak(
+                DokumentRef.Dokumentlager(filreferanseId.toKotlinUuid()),
+                FoldedUtfallVedtak.DELVIS_INNVILGET,
+                dato.toKotlinLocalDate(),
+                vedtaksreferanse,
             ),
         )
-    }
+    every { soknad.fiksDigisosId } returns fiksDigisosId.toString()
+    every { soknad.saker } returns listOf(foldedSak)
+    every { soknad.vedtakUtenSak } returns emptyList()
+    every { soknad.mottaker } returns NavEnhet("12345678", "Nav Testenhet")
+    every { result.soknad } returns soknad
+    return result
+}

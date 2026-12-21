@@ -3,7 +3,7 @@ package no.nav.sosialhjelp.innsyn.klage
 import io.getunleash.Unleash
 import io.getunleash.UnleashContext
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import org.springframework.stereotype.Component
 import java.util.UUID
 
@@ -13,13 +13,13 @@ import java.util.UUID
 @Component
 class KlageTilgangService(
     private val fiksService: FiksService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val unleash: Unleash,
 ) {
     suspend fun kanSendeKlage(digisosId: UUID): Boolean {
         val soknad = fiksService.getSoknad(digisosId.toString())
-        val model = eventService.createModel(soknad)
-        val enhetsnummer = model.soknadsmottaker?.navEnhetsnummer
+        val model = innsynFoldService.fold(soknad)
+        val enhetsnummer = model.soknad.mottaker?.enhetsnummer
         val context =
             UnleashContext
                 .builder()

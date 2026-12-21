@@ -6,10 +6,9 @@ import io.mockk.every
 import io.mockk.mockk
 import no.nav.sbl.soknadsosialhjelp.digisos.soker.JsonDigisosSoker
 import no.nav.sbl.soknadsosialhjelp.soknad.JsonSoknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
 import no.nav.sosialhjelp.innsyn.digisossak.hendelser.HendelseDto
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.event.HendelseFoldService
 import no.nav.sosialhjelp.innsyn.event.InnsynService
 import no.nav.sosialhjelp.innsyn.klage.KlageRef
 import no.nav.sosialhjelp.innsyn.klage.KlageService
@@ -41,9 +40,6 @@ class HendelseIntegrationTest : AbstractIntegrationTest() {
     @MockkBean
     private lateinit var vedleggService: VedleggService
 
-    @MockkBean(relaxed = true)
-    private lateinit var hendelseFoldService: HendelseFoldService
-
     @MockkBean
     private lateinit var klageService: KlageService
 
@@ -55,6 +51,9 @@ class HendelseIntegrationTest : AbstractIntegrationTest() {
         every { digisosSak.originalSoknadNAV?.timestampSendt } returns Instant.parse("2026-10-14T08:00:00Z").toEpochMilli()
         every { digisosSak.originalSoknadNAV?.navEksternRefId } returns UUID.randomUUID().toString()
         every { digisosSak.originalSoknadNAV?.soknadDokument?.dokumentlagerDokumentId } returns null
+        every { digisosSak.originalSoknadNAV?.vedleggMetadata } returns "vedlegg-metadata"
+        every { digisosSak.digisosSoker } returns null
+        every { digisosSak.sistEndret } returns Instant.parse("2026-10-14T08:00:00Z").toEpochMilli()
 
         val originalSoknad = mockk<JsonSoknad>()
         every { originalSoknad.mottaker.enhetsnummer } returns "0314"
@@ -78,7 +77,7 @@ class HendelseIntegrationTest : AbstractIntegrationTest() {
         coEvery { innsynService.hentJsonDigisosSoker(digisosSak) } returns jsonDigisosSoker
         coEvery { norgClient.hentNavEnhet("0326") } returns alna
         coEvery { vedleggService.hentSoknadVedleggMedStatus(VEDLEGG_KREVES_STATUS, digisosSak) } returns emptyList()
-        coEvery { vedleggService.hentEttersendteVedlegg(digisosSak, any<InternalDigisosSoker>()) } returns emptyList()
+        coEvery { vedleggService.hentEttersendteVedlegg(digisosSak, any<Soknad>()) } returns emptyList()
         coEvery { klageService.hentKlager(digisosId) } returns emptyList()
     }
 

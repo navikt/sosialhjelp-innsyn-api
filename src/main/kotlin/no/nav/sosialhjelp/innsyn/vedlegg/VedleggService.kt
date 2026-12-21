@@ -2,15 +2,16 @@ package no.nav.sosialhjelp.innsyn.vedlegg
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.datetime.toJavaLocalDate
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonFiler
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedlegg
 import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedleggSpesifikasjon
 import no.nav.sosialhjelp.api.fiks.DigisosSak
 import no.nav.sosialhjelp.api.fiks.DokumentInfo
 import no.nav.sosialhjelp.api.fiks.Ettersendelse
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
 import no.nav.sosialhjelp.innsyn.app.config.webfilter.mdc.MDCUtils.NAV_EKSTERN_REF_ID
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
 import no.nav.sosialhjelp.innsyn.utils.logger
 import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.slf4j.MDC
@@ -26,7 +27,7 @@ class VedleggService(
 ) {
     suspend fun hentAlleOpplastedeVedlegg(
         digisosSak: DigisosSak,
-        model: InternalDigisosSoker,
+        model: Soknad,
     ): List<InternalVedlegg> {
         val soknadVedlegg = hentSoknadVedleggMedStatus(LASTET_OPP_STATUS, digisosSak)
         val ettersendteVedlegg = hentEttersendteVedlegg(digisosSak, model)
@@ -102,7 +103,12 @@ class VedleggService(
 
     suspend fun hentEttersendteVedlegg(
         digisosSak: DigisosSak,
-        model: InternalDigisosSoker,
+        model: Soknad,
+    ): List<InternalVedlegg> = hentEttersendteVedlegg(digisosSak) { vedlegg -> hentInnsendelsesfristFraOppgave(model, vedlegg) }
+
+    private suspend fun hentEttersendteVedlegg(
+        digisosSak: DigisosSak,
+        hentFrist: (JsonVedlegg) -> LocalDateTime?,
     ): List<InternalVedlegg> {
         val alleVedlegg =
             digisosSak.ettersendtInfoNAV
@@ -144,7 +150,7 @@ class VedleggService(
                                     vedlegg.hendelseReferanse,
                                     dokumentInfoList,
                                     unixToLocalDateTime(ettersendelse.timestampSendt),
-                                    hentInnsendelsesfristFraOppgave(model, vedlegg),
+                                    hentFrist(vedlegg),
                                 )
                             }
                     }
@@ -189,13 +195,15 @@ class VedleggService(
             }
 
     private fun hentInnsendelsesfristFraOppgave(
-        model: InternalDigisosSoker,
+        model: Soknad,
         vedlegg: JsonVedlegg,
     ): LocalDateTime? =
-        model.oppgaver
-            .sortedByDescending { it.innsendelsesfrist }
-            .firstOrNull { it.tittel == vedlegg.type && it.tilleggsinfo == vedlegg.tilleggsinfo }
-            ?.innsendelsesfrist
+        model.dokumentasjonEtterspurt
+            .sortedByDescending { it.frist }
+            .firstOrNull { it.tittel == vedlegg.type && it.beskrivelse == vedlegg.tilleggsinfo }
+            ?.frist
+            ?.toJavaLocalDate()
+            ?.atStartOfDay()
 
     companion object {
         private val log by logger()

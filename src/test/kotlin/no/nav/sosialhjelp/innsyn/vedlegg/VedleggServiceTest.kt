@@ -11,9 +11,9 @@ import no.nav.sosialhjelp.api.fiks.DigisosSak
 import no.nav.sosialhjelp.api.fiks.DokumentInfo
 import no.nav.sosialhjelp.api.fiks.Ettersendelse
 import no.nav.sosialhjelp.api.fiks.OriginalSoknadNAV
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.SoknadsStatus
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.InternalDigisosSoker
-import no.nav.sosialhjelp.innsyn.event.EventService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,14 +23,36 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 internal class VedleggServiceTest {
-    private val eventService: EventService = mockk()
     private val fiksService: FiksService = mockk()
 
     private val service = VedleggService(fiksService)
 
     private val mockDigisosSak: DigisosSak = mockk()
     private val mockJsonVedleggSpesifikasjon: JsonVedleggSpesifikasjon = mockk()
-    private val model = InternalDigisosSoker(fiksDigisosId = "fiksDigisosId")
+    private val model = emptySoknad("fiksDigisosId")
+
+    private fun emptySoknad(fiksDigisosId: String) =
+        Soknad(
+            fiksDigisosId = fiksDigisosId,
+            navEksternRefId = null,
+            kommunenummer = "0301",
+            fagsystem = null,
+            erPapirsoknad = false,
+            tidspunktSendt = null,
+            sistEndret = kotlin.time.Instant.fromEpochMilliseconds(0),
+            status = SoknadsStatus.UNDER_BEHANDLING,
+            mottaker = null,
+            navKontorHistorikk = emptyList(),
+            saker = emptyList(),
+            vedtakUtenSak = emptyList(),
+            utbetalingerUtenSak = emptyList(),
+            vilkarUtenSak = emptyList(),
+            dokumentasjonkravUtenSak = emptyList(),
+            dokumentasjonEtterspurt = emptyList(),
+            forvaltningsbrev = emptyList(),
+            forelopigSvar = null,
+            originalSoknad = null,
+        )
 
     @BeforeEach
     internal fun setUp() {
@@ -68,7 +90,6 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `skal returnere emptylist hvis soknad har null vedlegg og ingen ettersendelser finnes`() {
-        coEvery { eventService.createModel(any()) } returns model
         coEvery {
             fiksService.getDocument<JsonVedleggSpesifikasjon>(any(), VEDLEGG_METADATA_SOKNAD_1, any())
         } returns mockJsonVedleggSpesifikasjon
@@ -80,7 +101,6 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `skal kun returnere soknadens vedlegg hvis ingen ettersendelser finnes`() {
-        coEvery { eventService.createModel(any()) } returns model
         every { mockDigisosSak.ettersendtInfoNAV?.ettersendelser } returns emptyList()
 
         val list = service.hentAlleOpplastedeVedlegg(mockDigisosSak, model)
@@ -94,7 +114,6 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `skal filtrere vekk vedlegg som ikke er LastetOpp`() {
-        coEvery { eventService.createModel(any()) } returns model
         coEvery {
             fiksService.getDocument<JsonVedleggSpesifikasjon>(any(), VEDLEGG_METADATA_SOKNAD_1, any())
         } returns mockJsonVedleggSpesifikasjon
@@ -115,7 +134,6 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `skal kun returne ettersendte vedlegg hvis soknaden ikke har noen vedlegg`() {
-        coEvery { eventService.createModel(any()) } returns model
         coEvery {
             fiksService.getDocument<JsonVedleggSpesifikasjon>(any(), VEDLEGG_METADATA_SOKNAD_1, any())
         } returns mockJsonVedleggSpesifikasjon
@@ -143,8 +161,6 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `skal hente alle vedlegg for digisosSak`() {
-        coEvery { eventService.createModel(any()) } returns model
-
         val list = service.hentAlleOpplastedeVedlegg(mockDigisosSak, model)
 
         assertThat(list).hasSize(6)
@@ -190,9 +206,8 @@ internal class VedleggServiceTest {
 
     @Test
     suspend fun `Verifisere at antall JsonVedlegg ender i riktig antall internalVedlegg og at de opprinnelige filene finnes`() {
-        val model = InternalDigisosSoker(fiksDigisosId = mockDigisosSak.fiksDigisosId)
+        val model = emptySoknad(mockDigisosSak.fiksDigisosId)
 
-        coEvery { eventService.createModel(any()) } returns model
         coEvery {
             fiksService.getDocument<JsonVedleggSpesifikasjon>(any(), VEDLEGG_METADATA_SOKNAD_1, any())
         } returns mockJsonVedleggSpesifikasjon

@@ -1,5 +1,6 @@
 package no.nav.sosialhjelp.innsyn.klage
 
+import kotlinx.datetime.toJavaLocalDate
 import no.nav.sbl.soknadsosialhjelp.klage.JsonAutentisering
 import no.nav.sbl.soknadsosialhjelp.klage.JsonBegrunnelse
 import no.nav.sbl.soknadsosialhjelp.klage.JsonKlage
@@ -9,12 +10,11 @@ import no.nav.sbl.soknadsosialhjelp.soknad.common.JsonKildeBruker
 import no.nav.sbl.soknadsosialhjelp.soknad.personalia.JsonPersonIdentifikator
 import no.nav.sbl.soknadsosialhjelp.soknad.personalia.JsonSokernavn
 import no.nav.sosialhjelp.api.fiks.DigisosSak
+import no.nav.sosialhjelp.digisos.hendelser.domain.Soknad
+import no.nav.sosialhjelp.digisos.hendelser.domain.Vedtak
 import no.nav.sosialhjelp.innsyn.app.token.TokenUtils.getUserIdFromToken
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.Sak
-import no.nav.sosialhjelp.innsyn.domain.Soknadsmottaker
-import no.nav.sosialhjelp.innsyn.domain.Vedtak
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil.convertToOffsetDateTimeUTCString
 import no.nav.sosialhjelp.innsyn.klage.TimestampUtil.nowWithMillis
 import no.nav.sosialhjelp.innsyn.pdl.PdlService
@@ -27,6 +27,7 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlin.uuid.toJavaUuid
 
 private const val ZONE_STRING = "Europe/Oslo"
 private const val KLAGEFRIST_UKER = 4L
@@ -34,7 +35,7 @@ private const val KLAGEFRIST_UKER = 4L
 @Component
 class JsonKlageGenerator(
     private val fiksService: FiksService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val pdlService: PdlService,
 ) {
     suspend fun generateJsonKlage(
@@ -42,12 +43,12 @@ class JsonKlageGenerator(
         fiksDigisosId: UUID,
     ): JsonKlage {
         val digisosSak = fiksService.getSoknad(fiksDigisosId.toString())
-        val innsynfilModel = eventService.createModel(digisosSak)
-        val vedtak = innsynfilModel.saker.findVedtakForReferanse(input.vedtakId)
+        val innsynfilModel = innsynFoldService.fold(digisosSak).soknad
+        val vedtak = innsynfilModel.findVedtakForReferanse(input.vedtakId)
         val vedtaksreferanse =
-            vedtak.nySakReferanse?.takeIf { it.isNotBlank() }
+            vedtak.vedtaksreferanse?.takeIf { it.isNotBlank() }
                 ?: throw KlageIkkeTilgjengeligException("Vedtak mangler vedtaksreferanse")
-        if (!erInnenforKlagefrist(vedtak.dato, LocalDate.now(ZoneId.of(ZONE_STRING)))) {
+        if (!erInnenforKlagefrist(vedtak.dato.toJavaLocalDate(), LocalDate.now(ZoneId.of(ZONE_STRING)))) {
             throw KlageValidationException("Klagefristen for vedtaket er utløpt", KlageValidationException.Reason.KLAGEFRIST_UTLOPT)
         }
 
@@ -55,7 +56,7 @@ class JsonKlageGenerator(
             klageId = input.klageId.toString(),
             vedtakReferanse =
                 JsonVedtakReferanse(
-                    filreferanseId = vedtak.id,
+                    filreferanseId = vedtak.dokument.id.toString(),
                     referanse = vedtaksreferanse,
                 ),
             digisosId = fiksDigisosId.toString(),
@@ -63,7 +64,12 @@ class JsonKlageGenerator(
             begrunnelse = input.createKlageBegrunnelse(),
             personIdentifikator = createJsonPersonIdentifikator(),
             navn = createJsonSokernavn(),
-            mottaker = innsynfilModel.soknadsmottaker.createSoknadsmottaker(digisosSak.kommunenummer()),
+            mottaker =
+                createSoknadsmottaker(
+                    digisosSak.kommunenummer(),
+                    innsynfilModel.mottaker?.enhetsnummer,
+                    innsynFoldService.mottakerNavn(innsynfilModel),
+                ),
             autentisering = createJsonAutentisering(),
         )
     }
@@ -86,11 +92,21 @@ private fun DigisosSak.kommunenummer(): String {
     return this.kommunenummer
 }
 
-private fun Soknadsmottaker?.createSoknadsmottaker(kommunenummer: String): JsonSoknadsmottaker =
+private fun createSoknadsmottaker(
+    kommunenummer: String,
+    enhetsnummer: String?,
+    navn: String?,
+): JsonSoknadsmottaker =
     JsonSoknadsmottaker(
-        navEnhetsnavn = this?.navEnhetsnavn,
+        navEnhetsnavn = navn,
         enhetsnummer =
-            this?.navEnhetsnummer.also { if (it.isNullOrBlank()) throw KlageMottakerManglerException("Enhetsnummer for mottaker mangler") },
+            enhetsnummer.also {
+                if (it.isNullOrBlank()) {
+                    throw KlageMottakerManglerException(
+                        "Enhetsnummer for mottaker mangler",
+                    )
+                }
+            },
         kommunenummer = kommunenummer,
     )
 
@@ -114,8 +130,8 @@ internal fun erInnenforKlagefrist(
     idag: LocalDate,
 ): Boolean = !idag.isAfter(vedtaksdato.plusWeeks(KLAGEFRIST_UKER))
 
-private fun MutableList<Sak>.findVedtakForReferanse(vedtakFilreferanseId: UUID): Vedtak =
-    flatMap { it.vedtak }.find { it.id == vedtakFilreferanseId.toString() }
+private fun Soknad.findVedtakForReferanse(vedtakFilreferanseId: UUID): Vedtak =
+    (saker.flatMap { it.vedtak } + vedtakUtenSak).find { it.dokument.id.toJavaUuid() == vedtakFilreferanseId }
         ?: throw VedtakNotValidException("Fant ikke vedtak med vedtaksreferanse $vedtakFilreferanseId")
 
 private fun KlageInput.createKlageBegrunnelse(): JsonBegrunnelse = JsonBegrunnelse(kilde = JsonKildeBruker.BRUKER, klageTekst = tekst)

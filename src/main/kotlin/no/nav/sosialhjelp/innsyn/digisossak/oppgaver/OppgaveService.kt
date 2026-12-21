@@ -2,23 +2,26 @@ package no.nav.sosialhjelp.innsyn.digisossak.oppgaver
 
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.MeterRegistry
+import kotlinx.datetime.toJavaLocalDate
+import no.nav.sbl.soknadsosialhjelp.vedlegg.JsonVedlegg
+import no.nav.sosialhjelp.digisos.hendelser.domain.DokumentasjonEtterspurt
+import no.nav.sosialhjelp.digisos.hendelser.domain.Dokumentasjonkrav
+import no.nav.sosialhjelp.digisos.hendelser.domain.hendelse.SoknadSendt
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.domain.Dokumentasjonkrav
-import no.nav.sosialhjelp.innsyn.domain.HendelseTekstType
-import no.nav.sosialhjelp.innsyn.domain.Oppgave
 import no.nav.sosialhjelp.innsyn.domain.Oppgavestatus
-import no.nav.sosialhjelp.innsyn.domain.SoknadsStatus
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
 import no.nav.sosialhjelp.innsyn.utils.logger
+import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import no.nav.sosialhjelp.innsyn.vedlegg.InternalVedlegg
 import no.nav.sosialhjelp.innsyn.vedlegg.VedleggService
 import org.springframework.stereotype.Component
-import kotlin.collections.sortedWith
 import kotlin.comparisons.nullsLast
+import no.nav.sosialhjelp.digisos.hendelser.domain.Oppgavestatus as FoldOppgavestatus
+import no.nav.sosialhjelp.digisos.hendelser.domain.SoknadsStatus as FoldSoknadsStatus
 
 @Component
 class OppgaveService(
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
     private val vedleggService: VedleggService,
     private val fiksService: FiksService,
     private val meterRegistry: MeterRegistry,
@@ -27,26 +30,30 @@ class OppgaveService(
 
     suspend fun hentOppgaverBeta(fiksDigisosId: String): List<OppgaveResponseBeta> {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        if (model.status == SoknadsStatus.FERDIGBEHANDLET || model.oppgaver.isEmpty()) {
+        val model = innsynFoldService.fold(digisosSak).soknad
+        if (model.avledetStatus == FoldSoknadsStatus.FERDIGBEHANDLET || model.dokumentasjonEtterspurt.isEmpty()) {
             return emptyList()
         }
 
-        val ettersendteVedlegg =
-            vedleggService.hentEttersendteVedlegg(digisosSak, model)
+        val ettersendteVedlegg = vedleggService.hentEttersendteVedlegg(digisosSak, model)
 
         val oppgaveResponseList =
-            model.oppgaver
+            model.dokumentasjonEtterspurt
                 .map { oppgave ->
                     val alleredeLastetOpp = finnAlleredeLastetOpp(oppgave, ettersendteVedlegg)
+                    val hendelsetype =
+                        when (oppgave.kilde) {
+                            DokumentasjonEtterspurt.Kilde.DOKUMENTASJON_ETTERSPURT -> JsonVedlegg.HendelseType.DOKUMENTASJON_ETTERSPURT
+                            DokumentasjonEtterspurt.Kilde.SOKNAD_VEDLEGG_KREVES -> JsonVedlegg.HendelseType.SOKNAD
+                        }
                     OppgaveResponseBeta(
-                        innsendelsesfrist = oppgave.innsendelsesfrist?.toLocalDate(),
-                        oppgaveId = oppgave.oppgaveId,
-                        dokumenttype = oppgave.tittel,
-                        tilleggsinformasjon = oppgave.tilleggsinfo,
-                        hendelsetype = oppgave.hendelsetype,
+                        innsendelsesfrist = oppgave.frist?.toJavaLocalDate(),
+                        oppgaveId = oppgave.referanse,
+                        dokumenttype = oppgave.tittel ?: "",
+                        tilleggsinformasjon = oppgave.beskrivelse,
+                        hendelsetype = hendelsetype,
                         hendelsereferanse = oppgave.hendelsereferanse,
-                        erFraInnsyn = oppgave.erFraInnsyn,
+                        erFraInnsyn = oppgave.kilde == DokumentasjonEtterspurt.Kilde.DOKUMENTASJON_ETTERSPURT,
                         erLastetOpp = alleredeLastetOpp.isNotEmpty(),
                         opplastetDato = alleredeLastetOpp.firstOrNull()?.tidspunktLastetOpp,
                     )
@@ -56,37 +63,40 @@ class OppgaveService(
     }
 
     private fun finnAlleredeLastetOpp(
-        oppgave: Oppgave,
+        oppgave: DokumentasjonEtterspurt,
         vedleggListe: List<InternalVedlegg>,
-    ): List<InternalVedlegg> =
-        vedleggListe
-            .filter { it.type == oppgave.tittel }
-            .filter { it.tilleggsinfo == oppgave.tilleggsinfo }
-            .filter { it.tidspunktLastetOpp.isAfter(oppgave.tidspunktForKrav) }
+    ): List<InternalVedlegg> {
+        val tidspunktForKrav = unixToLocalDateTime(oppgave.tidspunktForKrav.toEpochMilliseconds())
+        return vedleggListe
+            .filter { it.type == (oppgave.tittel ?: "") }
+            .filter { it.tilleggsinfo == oppgave.beskrivelse }
+            .filter { it.tidspunktLastetOpp.isAfter(tidspunktForKrav) }
+    }
 
     suspend fun getVilkar(fiksDigisosId: String): List<VilkarResponse> {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        if (model.vilkar.isEmpty()) {
+        val model = innsynFoldService.fold(digisosSak).soknad
+        val alleVilkar = model.saker.flatMap { it.vilkar } + model.vilkarUtenSak
+        if (alleVilkar.isEmpty()) {
             return emptyList()
         }
 
         val vilkarResponseList =
-            model.vilkar
+            alleVilkar
                 .filter {
-                    !it
-                        .isEmpty()
-                        .also { isEmpty -> if (isEmpty) log.error("Tittel og beskrivelse på vilkår er tomt") }
-                }.filter { it.status == Oppgavestatus.RELEVANT }
+                    val isEmpty = it.tittel.isNullOrBlank() && it.beskrivelse.isNullOrBlank()
+                    if (isEmpty) log.error("Tittel og beskrivelse på vilkår er tomt")
+                    !isEmpty
+                }.filter { it.status == FoldOppgavestatus.RELEVANT }
                 .map {
-                    val (tittel, beskrivelse) = it.getTittelOgBeskrivelse()
+                    val (tittel, beskrivelse) = tittelOgBeskrivelse(it.tittel, it.beskrivelse)
                     VilkarResponse(
-                        it.datoLagtTil.toLocalDate(),
+                        unixToLocalDateTime(it.datoLagtTil.toEpochMilliseconds()).toLocalDate(),
                         it.referanse,
                         tittel,
                         beskrivelse,
-                        it.getOppgaveStatus(),
-                        it.utbetalingsReferanse,
+                        it.status.toLegacyOppgavestatus(),
+                        it.utbetalingsReferanser,
                         it.saksReferanse,
                     )
                 }.sortedBy { it.hendelsetidspunkt }
@@ -96,36 +106,36 @@ class OppgaveService(
 
     suspend fun getDokumentasjonkravBeta(fiksDigisosId: String): List<DokumentasjonkravDto> {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        if (model.dokumentasjonkrav.isEmpty()) {
+        val model = innsynFoldService.fold(digisosSak).soknad
+        val alleKrav = model.saker.flatMap { it.dokumentasjonkrav } + model.dokumentasjonkravUtenSak
+        if (alleKrav.isEmpty()) {
             return emptyList()
         }
 
-        val ettersendteVedlegg =
-            vedleggService.hentEttersendteVedlegg(digisosSak, model)
+        val ettersendteVedlegg = vedleggService.hentEttersendteVedlegg(digisosSak, model)
 
         val dokumentasjonkravResponseList =
-            model.dokumentasjonkrav
+            alleKrav
                 .asSequence()
                 .filter {
-                    !it
-                        .isEmpty()
-                        .also { isEmpty -> if (isEmpty) log.error("Tittel og beskrivelse på dokumentasjonkrav er tomt") }
-                }.filter { it.status == Oppgavestatus.RELEVANT }
+                    val isEmpty = it.tittel.isNullOrBlank() && it.beskrivelse.isNullOrBlank()
+                    if (isEmpty) log.error("Tittel og beskrivelse på dokumentasjonkrav er tomt")
+                    !isEmpty
+                }.filter { it.status == FoldOppgavestatus.RELEVANT }
                 .map {
-                    val (tittel, beskrivelse) = it.getTittelOgBeskrivelse()
+                    val (tittel, beskrivelse) = tittelOgBeskrivelse(it.tittel, it.beskrivelse)
                     val alleredeLastetOpp = finnAlleredeLastetOpp(it, ettersendteVedlegg)
                     DokumentasjonkravDto(
-                        dokumentasjonkravId = it.dokumentasjonkravId,
-                        frist = it.frist,
-                        hendelsetidspunkt = it.datoLagtTil.toLocalDate(),
-                        hendelsetype = it.hendelsetype,
+                        dokumentasjonkravId = it.gruppeId,
+                        frist = it.frist?.toJavaLocalDate(),
+                        hendelsetidspunkt = unixToLocalDateTime(it.datoLagtTil.toEpochMilliseconds()).toLocalDate(),
+                        hendelsetype = JsonVedlegg.HendelseType.DOKUMENTASJONKRAV,
                         dokumentasjonkravReferanse = it.referanse,
                         tittel = tittel,
                         beskrivelse = beskrivelse,
-                        status = it.getOppgaveStatus(),
-                        utbetalingsReferanse = it.utbetalingsReferanse ?: emptyList(),
-                        saksreferanse = it.saksreferanse,
+                        status = it.status.toLegacyOppgavestatus(),
+                        utbetalingsReferanse = it.utbetalingsReferanser,
+                        saksreferanse = it.saksReferanse,
                         erLastetOpp = alleredeLastetOpp.isNotEmpty(),
                         opplastetDato = alleredeLastetOpp.firstOrNull()?.tidspunktLastetOpp,
                     )
@@ -141,39 +151,39 @@ class OppgaveService(
     @Deprecated("Gammel funksjon", replaceWith = ReplaceWith("getDokumentasjonkravBeta(fiksDigisosId)"))
     suspend fun getDokumentasjonkrav(fiksDigisosId: String): List<DokumentasjonkravResponse> {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        if (model.dokumentasjonkrav.isEmpty()) {
+        val model = innsynFoldService.fold(digisosSak).soknad
+        val alleKrav = model.saker.flatMap { it.dokumentasjonkrav } + model.dokumentasjonkravUtenSak
+        if (alleKrav.isEmpty()) {
             return emptyList()
         }
 
-        val ettersendteVedlegg =
-            vedleggService.hentEttersendteVedlegg(digisosSak, model)
+        val ettersendteVedlegg = vedleggService.hentEttersendteVedlegg(digisosSak, model)
 
         val dokumentasjonkravResponseList =
-            model.dokumentasjonkrav
+            alleKrav
                 .asSequence()
                 .filter {
-                    !it
-                        .isEmpty()
-                        .also { isEmpty -> if (isEmpty) log.error("Tittel og beskrivelse på dokumentasjonkrav er tomt") }
+                    val isEmpty = it.tittel.isNullOrBlank() && it.beskrivelse.isNullOrBlank()
+                    if (isEmpty) log.error("Tittel og beskrivelse på dokumentasjonkrav er tomt")
+                    !isEmpty
                 }.filter { finnAlleredeLastetOpp(it, ettersendteVedlegg).isEmpty() }
-                .filter { it.status == Oppgavestatus.RELEVANT }
-                .groupBy { it.frist }
+                .filter { it.status == FoldOppgavestatus.RELEVANT }
+                .groupBy { it.frist?.toJavaLocalDate() }
                 .map { (key, value) ->
                     DokumentasjonkravResponse(
-                        dokumentasjonkravId = value[0].dokumentasjonkravId,
+                        dokumentasjonkravId = value[0].gruppeId,
                         frist = key,
                         dokumentasjonkravElementer =
                             value.map {
-                                val (tittel, beskrivelse) = it.getTittelOgBeskrivelse()
+                                val (tittel, beskrivelse) = tittelOgBeskrivelse(it.tittel, it.beskrivelse)
                                 DokumentasjonkravElement(
-                                    it.datoLagtTil.toLocalDate(),
-                                    it.hendelsetype,
+                                    unixToLocalDateTime(it.datoLagtTil.toEpochMilliseconds()).toLocalDate(),
+                                    JsonVedlegg.HendelseType.DOKUMENTASJONKRAV,
                                     it.referanse,
                                     tittel,
                                     beskrivelse,
-                                    it.getOppgaveStatus(),
-                                    utbetalingsReferanse = it.utbetalingsReferanse,
+                                    it.status.toLegacyOppgavestatus(),
+                                    utbetalingsReferanse = it.utbetalingsReferanser,
                                 )
                             },
                     )
@@ -186,21 +196,34 @@ class OppgaveService(
     private fun finnAlleredeLastetOpp(
         dokumentasjonkrav: Dokumentasjonkrav,
         vedleggListe: List<InternalVedlegg>,
-    ): List<InternalVedlegg> =
-        vedleggListe
+    ): List<InternalVedlegg> {
+        val datoLagtTil = unixToLocalDateTime(dokumentasjonkrav.datoLagtTil.toEpochMilliseconds())
+        return vedleggListe
             .filter { it.type == dokumentasjonkrav.tittel }
             .filter { it.tilleggsinfo == dokumentasjonkrav.beskrivelse }
-            .filter { it.tidspunktLastetOpp.isAfter(dokumentasjonkrav.datoLagtTil) || dokumentasjonkrav.frist == null }
+            .filter { it.tidspunktLastetOpp.isAfter(datoLagtTil) || dokumentasjonkrav.frist == null }
+    }
 
     suspend fun sakHarStatusMottattOgIkkeHattSendt(fiksDigisosId: String): Boolean {
         val digisosSak = fiksService.getSoknad(fiksDigisosId)
-        val model = eventService.createModel(digisosSak)
-        if (model.status != SoknadsStatus.MOTTATT) {
+        val foldResult = innsynFoldService.fold(digisosSak)
+        if (foldResult.soknad.avledetStatus != FoldSoknadsStatus.MOTTATT) {
             return false
         }
 
-        return model.historikk.none { hendelse -> hendelse.hendelseType == HendelseTekstType.SOKNAD_SEND_TIL_KONTOR }
+        return foldResult.hendelser.none { it is SoknadSendt }
     }
+
+    private fun tittelOgBeskrivelse(
+        tittel: String?,
+        beskrivelse: String?,
+    ): Pair<String?, String?> = if (tittel.isNullOrBlank()) Pair(beskrivelse, null) else Pair(tittel, beskrivelse)
+
+    private fun FoldOppgavestatus.toLegacyOppgavestatus(): Oppgavestatus =
+        when (this) {
+            FoldOppgavestatus.OPPFYLT, FoldOppgavestatus.IKKE_OPPFYLT -> Oppgavestatus.RELEVANT
+            else -> Oppgavestatus.valueOf(name)
+        }
 
     companion object {
         private val log by logger()

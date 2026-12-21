@@ -1,37 +1,51 @@
 package no.nav.sosialhjelp.innsyn.digisossak.brev
 
+import kotlinx.datetime.toJavaLocalDate
+import no.nav.sosialhjelp.innsyn.app.ClientProperties
 import no.nav.sosialhjelp.innsyn.digisosapi.FiksService
-import no.nav.sosialhjelp.innsyn.event.EventService
+import no.nav.sosialhjelp.innsyn.event.InnsynFoldService
+import no.nav.sosialhjelp.innsyn.utils.hentDokumentUrl
+import no.nav.sosialhjelp.innsyn.utils.unixToLocalDateTime
 import org.springframework.stereotype.Service
 import java.time.LocalDateTime
 
 @Service
 class BrevService(
     private val fiksService: FiksService,
-    private val eventService: EventService,
+    private val innsynFoldService: InnsynFoldService,
+    private val clientProperties: ClientProperties,
 ) {
     suspend fun getBrev(id: String): List<Brev> {
         val digisosSak = fiksService.getSoknad(id)
-        val model = eventService.createModel(digisosSak)
+        val model = innsynFoldService.fold(digisosSak).soknad
         val forelopigSvarBrev: Brev? =
-            with(model.forelopigSvar) {
-                if (harMottattForelopigSvar && link != null) {
-                    Brev(
-                        type = Brev.BrevType.FORELOPIG_SVAR,
-                        url = link,
-                        timestamp = timestamp,
-                    )
-                } else {
-                    null
-                }
+            model.forelopigSvar?.let {
+                Brev(
+                    type = Brev.BrevType.FORELOPIG_SVAR,
+                    url = hentDokumentUrl(clientProperties, it.dokumentRef),
+                    timestamp = unixToLocalDateTime(it.tidspunkt.toEpochMilliseconds()),
+                )
             }
 
-        val vedtaksbrev = model.saker.flatMap { it.vedtak }.map { Brev(Brev.BrevType.VEDTAK, it.vedtaksFilUrl, it.dato.atStartOfDay()) }
+        val vedtaksbrev =
+            (model.saker.flatMap { it.vedtak } + model.vedtakUtenSak).map {
+                Brev(
+                    type = Brev.BrevType.VEDTAK,
+                    url = hentDokumentUrl(clientProperties, it.dokument),
+                    timestamp = it.dato.toJavaLocalDate().atStartOfDay(),
+                )
+            }
         val dokEtterspurtBrev =
-            model.oppgaver
-                .mapNotNull { it.forvaltningsbrev }
-                .distinctBy { it.url }
-                .map { Brev(Brev.BrevType.DOKUMENTASJON_ETTERSPURT, it.url, it.timestamp) }
+            model.dokumentasjonEtterspurt
+                .mapNotNull { oppgave ->
+                    oppgave.forvaltningsbrevRef?.let { ref ->
+                        Brev(
+                            type = Brev.BrevType.DOKUMENTASJON_ETTERSPURT,
+                            url = hentDokumentUrl(clientProperties, ref),
+                            timestamp = unixToLocalDateTime(oppgave.tidspunktForKrav.toEpochMilliseconds()),
+                        )
+                    }
+                }.distinctBy { it.url }
         return listOf(
             vedtaksbrev,
             dokEtterspurtBrev,

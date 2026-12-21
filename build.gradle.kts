@@ -100,20 +100,13 @@ dependencies {
 // override spring managed dependencies
 extra["json-smart.version"] = libs.versions.json.smart
 
-val githubUser: String? = project.findProperty("githubUser") as String?
-val githubPassword: String? = project.findProperty("githubPassword") as String?
-
 repositories {
     mavenLocal()
     mavenCentral()
     maven("https://plugins.gradle.org/m2/")
     maven("https://repo.spring.io/plugins-release/")
     maven {
-        url = uri("https://maven.pkg.github.com/navikt/*")
-        credentials {
-            username = githubUser
-            password = githubPassword
-        }
+        url = uri("https://github-package-registry-mirror.gc.nav.no/cached/maven-release")
     }
 }
 
